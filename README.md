@@ -1,4 +1,3 @@
-# cooler-way-to-move
 # ☀️ Cooler Way to Move & Fun
 
 ### An AI-Powered Personalized Outdoor Lifestyle Assistant for Tainan
