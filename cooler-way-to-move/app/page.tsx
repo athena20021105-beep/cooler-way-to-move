@@ -1,69 +1,168 @@
-import Image from "next/image";
+"use client";
+
+import { useState } from "react";
+import {
+  ChevronDown,
+  CircleUserRound,
+  Clock3,
+  Languages,
+  MapPin,
+  Menu,
+  Navigation,
+  Plus,
+  Settings2,
+  Sun,
+  Trash2,
+  Umbrella,
+  Waves,
+} from "lucide-react";
+import MapView from "@/components/MapView";
+
+type RouteMode = "fastest" | "shaded" | "comfort";
+
+const stopOptions = [
+  "Chihkan Tower",
+  "Tainan Art Museum",
+  "Lin Department Store",
+];
 
 export default function Home() {
+  const [routeMode, setRouteMode] = useState<RouteMode>("shaded");
+  const [stops, setStops] = useState(["Chihkan Tower"]);
+
+  const addStop = () => {
+    const next = stopOptions.find((stop) => !stops.includes(stop));
+    if (next) setStops((current) => [...current, next]);
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="app-shell">
+      <header className="topbar">
+        <button className="mobile-menu" aria-label="Open menu"><Menu size={22} /></button>
+        <a className="brand" href="#" aria-label="Cooler Way to Move home">
+          <span className="brand-mark"><Sun size={23} strokeWidth={2.4} /></span>
+          <span className="brand-name">
+            <strong>Cooler Way</strong>
+            <small>to Move &amp; Fun</small>
+          </span>
+        </a>
+
+        <nav className="main-nav" aria-label="Main navigation">
+          <a className="nav-active" href="#">Plan</a>
+          <a href="#">Explore</a>
+          <a href="#">My trips</a>
+        </nav>
+
+        <div className="header-actions">
+          <button className="language-button"><Languages size={18} /><span>EN</span><ChevronDown size={14} /></button>
+          <button className="profile-button" aria-label="Open profile"><CircleUserRound size={23} /></button>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </header>
+
+      <section className="workspace">
+        <aside className="planning-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">Plan your walk</p>
+              <h1>Where are we going?</h1>
+            </div>
+            <button className="icon-button" aria-label="Trip settings"><Settings2 size={18} /></button>
+          </div>
+
+          <div className="route-form">
+            <div className="location-row">
+              <span className="route-dot start-dot" />
+              <div className="location-field">
+                <label>Starting point</label>
+                <div><MapPin size={16} /><input value="Tainan Station" readOnly /></div>
+              </div>
+            </div>
+
+            {stops.map((stop, index) => (
+              <div className="location-row stop-row" key={stop}>
+                <span className="route-dot stop-dot">{index + 1}</span>
+                <div className="location-field">
+                  <label>Stop {index + 1}</label>
+                  <div>
+                    <MapPin size={16} />
+                    <input
+                      value={stop}
+                      onChange={(event) => setStops((current) =>
+                        current.map((item, itemIndex) => itemIndex === index ? event.target.value : item)
+                      )}
+                    />
+                  </div>
+                  <button
+                    className="remove-stop"
+                    aria-label={`Remove ${stop}`}
+                    onClick={() => setStops((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <div className="location-row">
+              <span className="route-dot end-dot" />
+              <div className="location-field">
+                <label>Destination</label>
+                <div><MapPin size={16} /><input value="Hayashi Department Store" readOnly /></div>
+              </div>
+            </div>
+
+            {stops.length < stopOptions.length && (
+              <button className="add-stop" onClick={addStop}><Plus size={16} /> Add a stop</button>
+            )}
+          </div>
+
+          <div className="departure-row">
+            <button><Clock3 size={16} /><span>Leave now</span><ChevronDown size={14} /></button>
+          </div>
+
+          <div className="route-section">
+            <div className="section-title">
+              <h2>Route preview</h2>
+              <span>3 options</span>
+            </div>
+            <p className="route-note">Route times are examples. A routing service is not connected yet.</p>
+
+            <button className={`route-card ${routeMode === "fastest" ? "selected" : ""}`} onClick={() => setRouteMode("fastest")}>
+              <span className="route-icon fastest"><Navigation size={19} /></span>
+              <span className="route-card-copy">
+                <strong>Fastest route</strong>
+                <small>Lowest walking time</small>
+              </span>
+              <span className="route-card-meta"><strong>18 min</strong><small>1.2 km</small></span>
+            </button>
+
+            <button className={`route-card ${routeMode === "shaded" ? "selected" : ""}`} onClick={() => setRouteMode("shaded")}>
+              <span className="route-icon shaded"><Umbrella size={19} /></span>
+              <span className="route-card-copy">
+                <strong>Shaded route</strong>
+                <small>78% shade coverage</small>
+              </span>
+              <span className="route-card-meta"><strong>24 min</strong><small>1.6 km</small></span>
+              <span className="recommended">Recommended</span>
+            </button>
+
+            <button className={`route-card ${routeMode === "comfort" ? "selected" : ""}`} onClick={() => setRouteMode("comfort")}>
+              <span className="route-icon comfort"><Waves size={19} /></span>
+              <span className="route-card-copy">
+                <strong>Comfort route</strong>
+                <small>Shade + facilities</small>
+              </span>
+              <span className="route-card-meta"><strong>27 min</strong><small>1.8 km</small></span>
+            </button>
+          </div>
+
+          <button className="start-button" disabled title="Connect a walking route service to enable navigation">
+            <Navigation size={18} fill="currentColor" /> Routing service not connected
+          </button>
+        </aside>
+
+        <MapView />
+      </section>
+    </main>
   );
 }
