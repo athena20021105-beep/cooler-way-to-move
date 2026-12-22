@@ -13,8 +13,10 @@ import {
   Droplets,
   Layers3,
   MapPin,
+  Umbrella,
   X,
 } from "lucide-react";
+import { DEMO_SHADOWS, type ShadePeriod } from "@/lib/shadeDemo";
 
 type CoolingFacility = {
   id: string;
@@ -37,6 +39,15 @@ type FacilityLayers = {
   water: boolean;
   restroom: boolean;
 };
+
+const SHADE_PERIODS: { id: ShadePeriod; label: string }[] = [
+  { id: "morning", label: "11:15" },
+  { id: "midday", label: "13:00" },
+  { id: "afternoon", label: "16:00" },
+];
+
+const SHADEMAP_REFERENCE_URL =
+  "https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m";
 
 const EMPTY_FEATURES: GeoJSON.FeatureCollection<GeoJSON.Point, CoolingFacility> = {
   type: "FeatureCollection",
@@ -180,9 +191,11 @@ function toFeatureCollection(
 export default function MapView() {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const didFitBounds = useRef(false);
+  const [mapView, setMapView] = useState<"shademap" | "facilities">("shademap");
   const [facilities, setFacilities] = useState<CoolingFacility[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [shadowsVisible, setShadowsVisible] = useState(true);
+  const [shadowPeriod, setShadowPeriod] = useState<ShadePeriod>("morning");
   const [layers, setLayers] = useState<FacilityLayers>({
     cooling: true,
     water: true,
@@ -200,8 +213,8 @@ export default function MapView() {
     let cancelled = false;
     const map = new maplibregl.Map({
       container,
-      center: [120.9, 23.7],
-      zoom: 7,
+      center: [120.20507, 22.99259],
+      zoom: 15,
       maxZoom: 19,
       style: {
         version: 8,
@@ -233,6 +246,29 @@ export default function MapView() {
       map.addSource("cooling-facilities", {
         type: "geojson",
         data: EMPTY_FEATURES,
+      });
+      map.addSource("demo-shadows", {
+        type: "geojson",
+        data: DEMO_SHADOWS,
+      });
+      map.addLayer({
+        id: "demo-shadow-fill",
+        type: "fill",
+        source: "demo-shadows",
+        filter: ["==", ["get", "period"], "midday"],
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "level"],
+            "high",
+            "#465466",
+            "partial",
+            "#758397",
+            "#465466",
+          ],
+          "fill-opacity": 0.48,
+          "fill-outline-color": "#465466",
+        },
       });
       map.addLayer({
         id: "cooling-facility-points",
@@ -304,13 +340,19 @@ export default function MapView() {
     );
     source.setData(toFeatureCollection(visibleFacilities));
 
-    if (facilities.length > 0 && !didFitBounds.current) {
-      const bounds = new maplibregl.LngLatBounds();
-      facilities.forEach((facility) => bounds.extend([facility.longitude, facility.latitude]));
-      map.fitBounds(bounds, { padding: 72, maxZoom: 9, duration: 0 });
-      didFitBounds.current = true;
-    }
   }, [facilities, layers, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapLoaded || !map || !map.getLayer("demo-shadow-fill")) return;
+
+    map.setFilter("demo-shadow-fill", ["==", ["get", "period"], shadowPeriod]);
+    map.setLayoutProperty("demo-shadow-fill", "visibility", shadowsVisible ? "visible" : "none");
+  }, [mapLoaded, shadowPeriod, shadowsVisible]);
+
+  useEffect(() => {
+    mapRef.current?.resize();
+  }, [mapView]);
 
   const toggleLayer = (key: keyof FacilityLayers) => {
     setLayers((current) => ({ ...current, [key]: !current[key] }));
@@ -318,53 +360,132 @@ export default function MapView() {
 
   return (
     <div className="map-area">
-      <div className="map-canvas" ref={mapContainer} aria-label="OpenStreetMap of Taiwan" />
+      <div
+        className={`map-canvas${mapView === "shademap" ? " map-canvas-covered" : ""}`}
+        ref={mapContainer}
+        aria-label="OpenStreetMap of Taiwan"
+      />
 
-      <div className="map-info-card">
-        <div className="map-info-icon"><MapPin size={17} /></div>
-        <div>
-          <strong>OpenStreetMap</strong>
-          <span>
-            {dataError
-              ? "涼適點資料載入失敗"
-              : facilities.length > 0
-                ? `${facilities.length} 個全台涼適點`
-                : "正在載入涼適點…"}
-          </span>
-        </div>
-      </div>
-
-      {(dataError || tileError) && (
-        <div className="map-error" role="status">
-          {dataError && <p>無法載入涼適點：{dataError}</p>}
-          {tileError && <p>載入 OSM 地圖時發生錯誤，請檢查網路連線。</p>}
-        </div>
+      {mapView === "shademap" && (
+        <iframe
+          className="shademap-frame"
+          src={SHADEMAP_REFERENCE_URL}
+          title="ShadeMap 台南即時陰影參考地圖"
+          referrerPolicy="strict-origin-when-cross-origin"
+          allowFullScreen
+        />
       )}
 
-      <div className="layers-wrap">
-        {layersOpen && (
-          <div className="layer-menu">
-            <div className="layer-menu-heading">
-              <strong>地圖圖層</strong>
-              <button onClick={() => setLayersOpen(false)} aria-label="關閉圖層選單"><X size={16} /></button>
-            </div>
-            <button className={layers.cooling ? "active" : ""} onClick={() => toggleLayer("cooling")}>
-              <MapPin size={17} /> 涼適點 <span />
-            </button>
-            <button className={layers.water ? "active" : ""} onClick={() => toggleLayer("water")}>
-              <Droplets size={17} /> 飲水機 <span />
-            </button>
-            <button className={layers.restroom ? "active" : ""} onClick={() => toggleLayer("restroom")}>
-              <Accessibility size={17} /> 廁所 <span />
-            </button>
-          </div>
-        )}
-        <button className="layers-button" onClick={() => setLayersOpen((open) => !open)}>
-          <Layers3 size={18} /> 圖層
+      <div className="map-view-switch" role="group" aria-label="選擇地圖來源">
+        <button
+          type="button"
+          className={mapView === "shademap" ? "active" : ""}
+          aria-pressed={mapView === "shademap"}
+          onClick={() => setMapView("shademap")}
+        >
+          ShadeMap 實際陰影
+        </button>
+        <button
+          type="button"
+          className={mapView === "facilities" ? "active" : ""}
+          aria-pressed={mapView === "facilities"}
+          onClick={() => setMapView("facilities")}
+        >
+          站點與示意陰影
         </button>
       </div>
 
-      <div className="map-attribution-note">地點資料：環境部 Cool Map 涼適點</div>
+      {mapView === "facilities" && (
+        <>
+          <div className="map-info-card">
+            <div className="map-info-icon"><MapPin size={17} /></div>
+            <div>
+              <strong>OpenStreetMap</strong>
+              <span>
+                {dataError
+                  ? "涼適點資料載入失敗"
+                  : facilities.length > 0
+                    ? `${facilities.length} 個全台涼適點`
+                    : "正在載入涼適點…"}
+              </span>
+            </div>
+          </div>
+
+          {shadowsVisible && (
+            <div className="shade-demo-panel">
+              <div className="shade-demo-heading">
+                <Umbrella size={15} />
+                <strong>陰影示意</strong>
+                <span>非即時資料</span>
+              </div>
+              <a
+                className="shade-source-link"
+                href={SHADEMAP_REFERENCE_URL}
+                target="_blank"
+                rel="noreferrer"
+              >
+                參考 ShadeMap 原始視角
+              </a>
+              <div className="shade-time-options" role="group" aria-label="選擇陰影時段">
+                {SHADE_PERIODS.map((period) => (
+                  <button
+                    key={period.id}
+                    type="button"
+                    aria-pressed={shadowPeriod === period.id}
+                    className={shadowPeriod === period.id ? "active" : ""}
+                    onClick={() => setShadowPeriod(period.id)}
+                  >
+                    {period.label}
+                  </button>
+                ))}
+              </div>
+              <div className="shade-legend">
+                <span><i className="shade-swatch shade-high" />較多遮蔭</span>
+                <span><i className="shade-swatch shade-partial" />部分遮蔭</span>
+              </div>
+            </div>
+          )}
+
+          {(dataError || tileError) && (
+            <div className="map-error" role="status">
+              {dataError && <p>無法載入涼適點：{dataError}</p>}
+              {tileError && <p>載入 OSM 地圖時發生錯誤，請檢查網路連線。</p>}
+            </div>
+          )}
+
+          <div className="layers-wrap">
+            {layersOpen && (
+              <div className="layer-menu">
+                <div className="layer-menu-heading">
+                  <strong>地圖圖層</strong>
+                  <button onClick={() => setLayersOpen(false)} aria-label="關閉圖層選單"><X size={16} /></button>
+                </div>
+                <button className={layers.cooling ? "active" : ""} onClick={() => toggleLayer("cooling")}>
+                  <MapPin size={17} /> 涼適點 <span />
+                </button>
+                <button
+                  className={shadowsVisible ? "active" : ""}
+                  onClick={() => setShadowsVisible((visible) => !visible)}
+                  aria-pressed={shadowsVisible}
+                >
+                  <Umbrella size={17} /> 陰影示意 <span />
+                </button>
+                <button className={layers.water ? "active" : ""} onClick={() => toggleLayer("water")}>
+                  <Droplets size={17} /> 飲水機 <span />
+                </button>
+                <button className={layers.restroom ? "active" : ""} onClick={() => toggleLayer("restroom")}>
+                  <Accessibility size={17} /> 廁所 <span />
+                </button>
+              </div>
+            )}
+            <button className="layers-button" onClick={() => setLayersOpen((open) => !open)}>
+              <Layers3 size={18} /> 圖層
+            </button>
+          </div>
+
+          <div className="map-attribution-note">涼適點資料：環境部 Cool Map；陰影為示意資料</div>
+        </>
+      )}
     </div>
   );
 }

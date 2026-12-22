@@ -19,6 +19,8 @@ By integrating weather information, shade mapping, urban navigation data, public
 
 > The shortest route is not necessarily the most comfortable route.
 
+The homepage will center on a **weather-adaptive map**. It will use current conditions and forecasts to prioritize relevant places to rest or replenish resources, helping people decide where to pause and what support is nearby before or during an outdoor trip.
+
 ## 🎯 Background & Motivation
 
 Tainan's hot climate presents several challenges for outdoor mobility and urban exploration:
@@ -61,6 +63,16 @@ By connecting these elements, the system aims to recommend not only **where** pe
 
 ## ✨ Key Features
 
+### Primary Homepage Experience — Weather-Adaptive Map
+
+The map is the main homepage experience, connecting live and forecast weather with nearby places and facilities. As conditions change, the map will prioritize the information most useful to the user, such as:
+
+- On hot or sunny days: shaded routes, cooling spaces, indoor places, and nearby drinking-water facilities.
+- When rain is expected: sheltered places to pause and weather-aware alternatives for continuing the trip.
+- When a break or basic resource is needed: nearby resting spots, public toilets, convenience stores, and other relevant facilities.
+
+Recommendations will consider location, weather conditions, time, and user preferences. The homepage will make it easy to see why a place is suggested and to explore nearby alternatives; it is intended to support decisions, not guarantee that a location is open or available.
+
 ### 1. Smart Route Recommendations
 
 The proposed navigation system evaluates walking routes based on:
@@ -88,6 +100,8 @@ Users will be able to compare different route options:
 The map is designed to integrate multiple environmental and urban information layers:
 
 - Time-dependent shade coverage.
+- An embedded ShadeMap reference view for the selected Tainan location and time; switch back to the facility map to see the project's own layers.
+- A time-selectable demonstration shade overlay around central Tainan, visually referenced against [ShadeMap's Tainan view](https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m). The displayed polygons are simulated and are not live ShadeMap data or verified shade measurements.
 - Drinking-water facilities.
 - Public toilets.
 - Cooling and resting spaces.
@@ -110,7 +124,7 @@ The proposed weather module includes:
 - Weather forecasts.
 - High-temperature warnings.
 
-Environmental information will support route planning and outdoor activity decisions.
+Weather information will drive the homepage map's priorities and recommendations, not just appear as a standalone forecast. Current and expected conditions will help determine which map layers and nearby places to emphasize, including shade, sheltered or cooling spaces, drinking water, and other useful facilities. Recommendations will refresh as the weather or planned activity time changes.
 
 ### 4. AI-Powered Lifestyle Recommendations
 
@@ -169,12 +183,12 @@ The visual design aims to be youthful, playful, colorful, accessible, and friend
 
 ```mermaid
 flowchart TD
-    A[User Profile Setup] --> B[Activity Planning]
-    B --> C[Select Destination and Departure Time]
-    C --> D[Retrieve Environmental and Geographic Data]
-    D --> E[Route Evaluation and AI Analysis]
-    E --> F[Personalized Recommendations]
-    F --> G[Select a Recommended Route]
+    A[Open Weather-Adaptive Map] --> B[View Weather and Prioritized Nearby Places]
+    B --> C[Choose a Place to Rest or Replenish Resources]
+    C --> D[Plan Activity, Destination, and Departure Time]
+    D --> E[Retrieve Weather and Geographic Data]
+    E --> F[Evaluate Routes and Nearby Options]
+    F --> G[Review Recommendations and Alternatives]
     G --> H[Outdoor Activity]
     H --> I[Optional User Feedback]
     I --> J[Future Recommendation Improvement]
@@ -291,6 +305,7 @@ The initial routing engine is algorithm-based. AI-powered personalization and li
 - [OpenStreetMap](https://www.openstreetmap.org/)
 - [Google Maps Platform](https://developers.google.com/maps)
 - [ShadeMap](https://shademap.app/)
+- [ShadeMap Tainan reference view](https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m)
 - [Taiwan Cool Map](https://taiwancoolmap.moenv.gov.tw/CoolMap/zh-TW/Cool_GIS)
 - [Ministry of Environment Open Data](https://data.moenv.gov.tw/)
 - [Taiwan Government Open Data](https://data.gov.tw/)
@@ -476,6 +491,7 @@ The initial demonstration will focus on pedestrian navigation within a selected 
 - [ ] Integrate shade information.
 - [ ] Integrate weather information.
 - [ ] Implement map layer controls.
+- [ ] Build the weather-adaptive homepage map with prioritized rest and resource recommendations.
 
 ### Phase 3 — Smart Navigation MVP
 
