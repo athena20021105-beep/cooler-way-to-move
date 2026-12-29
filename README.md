@@ -95,6 +95,8 @@ Users will be able to compare different route options:
 | Comfort Route | Balance shade, distance, and access to facilities |
 | Personalized Route | Reflect individual needs and activity preferences |
 
+The navigation MVP calculates pedestrian routes between the available Tainan landmarks or custom endpoints chosen by searching Taiwan places or clicking the map. It draws the route on the map and displays distance, estimated walking time, and turn-by-turn instructions. Place searches are user-triggered (not autocomplete), pass the entered query to OpenStreetMap Nominatim, and are limited to one upstream request per second with a 24-hour in-memory cache. Do not search for private or confidential addresses. For walks estimated at 30 minutes or longer and no more than 200 km or 24 hours, the server filters Tainan cooling facilities and 7-ELEVEN locations near the route, then asks OpenAI to recommend up to two rest stops; rest-stop data currently covers Tainan only. The app recalculates the route with those stops; users can remove them and recalculate. Convenience-store seating, air conditioning, and opening status are not guaranteed. Google Maps receives the same itinerary as waypoints but calculates its own route. Live location tracking is not provided by the app.
+
 ### 2. Interactive Environmental Map
 
 The map is designed to integrate multiple environmental and urban information layers:
@@ -103,7 +105,9 @@ The map is designed to integrate multiple environmental and urban information la
 - An embedded ShadeMap reference view for the selected Tainan location and time; switch back to the facility map to see the project's own layers.
 - A time-selectable demonstration shade overlay around central Tainan, visually referenced against [ShadeMap's Tainan view](https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m). The displayed polygons are simulated and are not live ShadeMap data or verified shade measurements.
 - Drinking-water facilities.
-- Public toilets.
+- Public toilets loaded from `public/fac_p_07.csv`.
+- Cooling and resting points loaded from `public/Preview_Data.csv`.
+- Tainan 7-ELEVEN locations used as optional rest and replenishment candidates from `public/tainan-7-eleven.csv`.
 - Cooling and resting spaces.
 - Convenience stores.
 - Smoking areas.
@@ -286,11 +290,12 @@ The initial routing engine is algorithm-based. AI-powered personalization and li
 |---|---|---|
 | Base map | OpenStreetMap | Geographic visualization |
 | Walking road network | OpenStreetMap / OSMnx | Custom route computation |
-| Navigation and routing | Google Maps Platform | Alternative routing and navigation service |
+| Pedestrian routing | Valhalla public routing service / OpenStreetMap | Walking route geometry, distance, ETA, and maneuver instructions |
+| Live navigation | Google Maps | External turn-by-turn navigation |
 | Shade coverage | ShadeMap | Time-dependent shade information |
 | Cooling spaces | Taiwan Ministry of Environment | Cooling and resting facilities |
 | Drinking-water facilities | Taiwan Cool Map / Government Open Data | Hydration opportunities |
-| Public toilets | Tainan Environmental Protection Bureau | Public toilet locations |
+| Public toilets | `public/fac_p_07.csv` | Public toilet locations and details |
 | Weather | Central Weather Administration | Current and forecast conditions |
 | Temperature | Central Weather Administration | Environmental analysis |
 | Tourist attractions | Travel Tainan | Urban exploration |
@@ -338,6 +343,7 @@ Data availability, API access, geographic coverage, update frequency, accuracy, 
 |---|---|
 | Node.js | Server-side application logic |
 | Next.js Route Handlers | API endpoints |
+| Valhalla | Pedestrian route calculation |
 | Turf.js | Geospatial analysis |
 | ngraph.path | Candidate pathfinding library |
 | AI / LLM API | Future personalized recommendations |
@@ -418,21 +424,22 @@ Clone the repository:
 git clone https://github.com/athena20021105-beep/cooler-way-to-move.git
 ```
 
-Navigate to the Next.js application directory:
+Install the Next.js application dependencies from the repository root:
 
 ```bash
-cd cooler-way-to-move/cooler-way-to-move
+npm --prefix cooler-way-to-move install
 ```
 
-Install dependencies:
+Start the development server from the repository root:
 
 ```bash
-npm install
+npm run dev
 ```
 
-Start the development server:
+You can also run commands directly from the Next.js application directory:
 
 ```bash
+cd cooler-way-to-move
 npm run dev
 ```
 
@@ -442,16 +449,19 @@ Open http://localhost:3000 in your browser.
 
 External API integrations may require API keys.
 
-Create a `.env.local` file in the Next.js application directory when needed.
+Create a `.env` or `.env.local` file in the Next.js application directory when needed.
 
-Potential configuration:
+Configuration:
 
 ```env
+OPENAI_API_KEY=
 CWA_API_KEY=
 SHADEMAP_API_KEY=
+GEOCODING_SEARCH_URL=https://nominatim.openstreetmap.org/search
 ```
 
-Additional environment variables may be introduced during development.
+The OpenAI key is used only by the server-side rest-stop recommendation endpoint. Do not prefix it with `NEXT_PUBLIC_`.
+`GEOCODING_SEARCH_URL` can point to a compatible search provider if Nominatim is unavailable or must be replaced. The app identifies itself in requests, caches exact queries in process memory, and spaces upstream requests at least one second apart; deployments with multiple app instances need shared rate limiting and caching to stay within the public service policy. Search results and the map require OpenStreetMap attribution.
 
 Never commit private API keys or sensitive user information to GitHub.
 
@@ -486,18 +496,18 @@ The initial demonstration will focus on pedestrian navigation within a selected 
 ### Phase 2 — Environmental Map
 
 - [ ] Import drinking-water facility data.
-- [ ] Import public toilet data.
-- [ ] Add cooling and resting spaces.
+- [x] Import public toilet data.
+- [x] Add cooling and resting spaces.
 - [ ] Integrate shade information.
 - [ ] Integrate weather information.
-- [ ] Implement map layer controls.
+- [x] Implement map layer controls.
 - [ ] Build the weather-adaptive homepage map with prioritized rest and resource recommendations.
 
 ### Phase 3 — Smart Navigation MVP
 
 - [ ] Prepare walking road network.
-- [ ] Implement origin and destination selection.
-- [ ] Implement shortest-path routing.
+- [x] Implement origin and destination selection.
+- [x] Implement pedestrian route calculation and turn-by-turn instructions.
 - [ ] Calculate road-level shade coverage.
 - [ ] Evaluate access to water and toilet facilities.
 - [ ] Implement shaded route recommendations.

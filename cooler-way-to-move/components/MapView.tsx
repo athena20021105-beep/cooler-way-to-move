@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { DEMO_SHADOWS, type ShadePeriod } from "@/lib/shadeDemo";
+import { parseCsv } from "@/lib/csv";
+import type { RouteCoordinate, RouteLocation } from "@/lib/routing";
 
 type CoolingFacility = {
   id: string;
@@ -34,10 +36,23 @@ type CoolingFacility = {
   latitude: number;
 };
 
+type PublicToilet = {
+  id: string;
+  name: string;
+  address: string;
+  village: string;
+  grade: string;
+  type: string;
+  administration: string;
+  diaperChanging: boolean;
+  longitude: number;
+  latitude: number;
+};
+
 type FacilityLayers = {
   cooling: boolean;
   water: boolean;
-  restroom: boolean;
+  publicToilets: boolean;
 };
 
 const SHADE_PERIODS: { id: ShadePeriod; label: string }[] = [
@@ -54,50 +69,31 @@ const EMPTY_FEATURES: GeoJSON.FeatureCollection<GeoJSON.Point, CoolingFacility> 
   features: [],
 };
 
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
+const EMPTY_TOILETS: GeoJSON.FeatureCollection<GeoJSON.Point, PublicToilet> = {
+  type: "FeatureCollection",
+  features: [],
+};
 
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
+const EMPTY_ROUTE: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
+  type: "FeatureCollection",
+  features: [],
+};
 
-    if (quoted) {
-      if (character === '"' && text[index + 1] === '"') {
-        field += '"';
-        index += 1;
-      } else if (character === '"') {
-        quoted = false;
-      } else {
-        field += character;
-      }
-      continue;
-    }
+const EMPTY_ROUTE_STOPS: GeoJSON.FeatureCollection<
+  GeoJSON.Point,
+  { id: string; name: string; index: number }
+> = {
+  type: "FeatureCollection",
+  features: [],
+};
 
-    if (character === '"' && field.length === 0) {
-      quoted = true;
-    } else if (character === ",") {
-      row.push(field);
-      field = "";
-    } else if (character === "\n" || character === "\r") {
-      row.push(field);
-      if (row.some((value) => value.length > 0)) rows.push(row);
-      row = [];
-      field = "";
-      if (character === "\r" && text[index + 1] === "\n") index += 1;
-    } else {
-      field += character;
-    }
-  }
-
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    if (row.some((value) => value.length > 0)) rows.push(row);
-  }
-
-  return rows;
-}
+const EMPTY_ROUTE_ENDPOINTS: GeoJSON.FeatureCollection<
+  GeoJSON.Point,
+  { name: string; role: "origin" | "destination" }
+> = {
+  type: "FeatureCollection",
+  features: [],
+};
 
 function parseFacilities(text: string): CoolingFacility[] {
   const [headerRow, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
@@ -144,6 +140,47 @@ function parseFacilities(text: string): CoolingFacility[] {
   });
 }
 
+function parsePublicToilets(text: string): PublicToilet[] {
+  const [headerRow, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
+  if (!headerRow) throw new Error("公廁 CSV 沒有標題列。");
+
+  const headers = headerRow.map((header) => header.trim().toLowerCase());
+  const column = (row: string[], name: string) => {
+    const index = headers.indexOf(name);
+    return index === -1 ? "" : row[index]?.trim() ?? "";
+  };
+
+  return rows.flatMap((row, index) => {
+    const longitude = Number(column(row, "longitude"));
+    const latitude = Number(column(row, "latitude"));
+    const name = column(row, "name");
+    if (
+      !name
+      || !Number.isFinite(longitude)
+      || !Number.isFinite(latitude)
+      || longitude < -180
+      || longitude > 180
+      || latitude < -90
+      || latitude > 90
+    ) {
+      return [];
+    }
+
+    return [{
+      id: column(row, "number") || `toilet-${index}`,
+      name,
+      address: column(row, "address"),
+      village: column(row, "village"),
+      grade: column(row, "grade"),
+      type: column(row, "type"),
+      administration: column(row, "administration"),
+      diaperChanging: column(row, "diaper") === "1",
+      longitude,
+      latitude,
+    }];
+  });
+}
+
 function addPopupLine(container: HTMLElement, label: string, value: string) {
   if (!value) return;
   const line = document.createElement("p");
@@ -172,6 +209,21 @@ function createFacilityPopup(facility: CoolingFacility): HTMLElement {
   return content;
 }
 
+function createToiletPopup(toilet: PublicToilet): HTMLElement {
+  const content = document.createElement("div");
+  content.className = "facility-popup";
+  const title = document.createElement("strong");
+  title.textContent = toilet.name;
+  content.append(title);
+  addPopupLine(content, "地址", toilet.address);
+  addPopupLine(content, "里別", toilet.village);
+  addPopupLine(content, "類型", toilet.type);
+  addPopupLine(content, "評等", toilet.grade);
+  addPopupLine(content, "管理單位", toilet.administration);
+  addPopupLine(content, "尿布台", toilet.diaperChanging ? "有" : "");
+  return content;
+}
+
 function toFeatureCollection(
   facilities: CoolingFacility[],
 ): GeoJSON.FeatureCollection<GeoJSON.Point, CoolingFacility> {
@@ -188,22 +240,135 @@ function toFeatureCollection(
   };
 }
 
-export default function MapView() {
+function toToiletFeatureCollection(
+  toilets: PublicToilet[],
+): GeoJSON.FeatureCollection<GeoJSON.Point, PublicToilet> {
+  return {
+    type: "FeatureCollection",
+    features: toilets.map((toilet) => ({
+      type: "Feature",
+      geometry: {
+        type: "Point",
+        coordinates: [toilet.longitude, toilet.latitude],
+      },
+      properties: toilet,
+    })),
+  };
+}
+
+function toRouteFeatureCollection(
+  coordinates: RouteCoordinate[] | null,
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  return {
+    type: "FeatureCollection",
+    features: coordinates && coordinates.length >= 2
+      ? [{
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates },
+      }]
+      : [],
+  };
+}
+
+function toRouteStopFeatureCollection(
+  stops: RouteLocation[],
+): GeoJSON.FeatureCollection<GeoJSON.Point, { id: string; name: string; index: number }> {
+  return {
+    type: "FeatureCollection",
+    features: stops.map((stop, index) => ({
+      type: "Feature",
+      geometry: {
+        type: "Point",
+        coordinates: [stop.longitude, stop.latitude],
+      },
+      properties: { id: stop.id, name: stop.name, index: index + 1 },
+    })),
+  };
+}
+
+function toRouteEndpointFeatureCollection(
+  origin: RouteLocation | undefined,
+  destination: RouteLocation | undefined,
+): GeoJSON.FeatureCollection<
+  GeoJSON.Point,
+  { name: string; role: "origin" | "destination" }
+> {
+  const endpoints = [
+    origin && { location: origin, role: "origin" as const },
+    destination && { location: destination, role: "destination" as const },
+  ].filter((endpoint): endpoint is NonNullable<typeof endpoint> => Boolean(endpoint));
+
+  return {
+    type: "FeatureCollection",
+    features: endpoints.map(({ location, role }) => ({
+      type: "Feature",
+      geometry: {
+        type: "Point",
+        coordinates: [location.longitude, location.latitude],
+      },
+      properties: { name: location.name, role },
+    })),
+  };
+}
+
+export type MapViewMode = "shademap" | "facilities";
+
+type MapViewProps = {
+  routeCoordinates: RouteCoordinate[] | null;
+  routeStops: RouteLocation[];
+  origin: RouteLocation | undefined;
+  destination: RouteLocation | undefined;
+  focusedLocation: RouteLocation | null;
+  mapPickTarget: "origin" | "destination" | null;
+  onMapLocationPick: (
+    target: "origin" | "destination",
+    longitude: number,
+    latitude: number,
+  ) => void;
+  onCancelMapPick: () => void;
+  mapView: MapViewMode;
+  onMapViewChange: (view: MapViewMode) => void;
+};
+
+export default function MapView({
+  routeCoordinates,
+  routeStops,
+  origin,
+  destination,
+  focusedLocation,
+  mapPickTarget,
+  onMapLocationPick,
+  onCancelMapPick,
+  mapView,
+  onMapViewChange,
+}: MapViewProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const [mapView, setMapView] = useState<"shademap" | "facilities">("shademap");
+  const mapPickTargetRef = useRef(mapPickTarget);
+  const onMapLocationPickRef = useRef(onMapLocationPick);
   const [facilities, setFacilities] = useState<CoolingFacility[]>([]);
+  const [publicToilets, setPublicToilets] = useState<PublicToilet[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [shadowsVisible, setShadowsVisible] = useState(true);
   const [shadowPeriod, setShadowPeriod] = useState<ShadePeriod>("morning");
   const [layers, setLayers] = useState<FacilityLayers>({
     cooling: true,
     water: true,
-    restroom: true,
+    publicToilets: true,
   });
   const [mapLoaded, setMapLoaded] = useState(false);
   const [dataError, setDataError] = useState("");
+  const [toiletDataError, setToiletDataError] = useState("");
   const [tileError, setTileError] = useState(false);
+
+  useEffect(() => {
+    mapPickTargetRef.current = mapPickTarget;
+    onMapLocationPickRef.current = onMapLocationPick;
+    if (mapRef.current) {
+      mapRef.current.getCanvas().style.cursor = mapPickTarget ? "crosshair" : "";
+    }
+  }, [mapPickTarget, onMapLocationPick]);
 
   useEffect(() => {
     const container = mapContainer.current;
@@ -247,6 +412,22 @@ export default function MapView() {
         type: "geojson",
         data: EMPTY_FEATURES,
       });
+      map.addSource("public-toilets", {
+        type: "geojson",
+        data: EMPTY_TOILETS,
+      });
+      map.addSource("walking-route", {
+        type: "geojson",
+        data: EMPTY_ROUTE,
+      });
+      map.addSource("route-rest-stops", {
+        type: "geojson",
+        data: EMPTY_ROUTE_STOPS,
+      });
+      map.addSource("route-endpoints", {
+        type: "geojson",
+        data: EMPTY_ROUTE_ENDPOINTS,
+      });
       map.addSource("demo-shadows", {
         type: "geojson",
         data: DEMO_SHADOWS,
@@ -271,6 +452,32 @@ export default function MapView() {
         },
       });
       map.addLayer({
+        id: "walking-route-casing",
+        type: "line",
+        source: "walking-route",
+        layout: {
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": 9,
+        },
+      });
+      map.addLayer({
+        id: "walking-route-line",
+        type: "line",
+        source: "walking-route",
+        layout: {
+          "line-cap": "round",
+          "line-join": "round",
+        },
+        paint: {
+          "line-color": "#2563eb",
+          "line-width": 5,
+        },
+      });
+      map.addLayer({
         id: "cooling-facility-points",
         type: "circle",
         source: "cooling-facilities",
@@ -281,6 +488,60 @@ export default function MapView() {
           "circle-stroke-width": 2,
         },
       });
+      map.addLayer({
+        id: "public-toilet-points",
+        type: "circle",
+        source: "public-toilets",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 7],
+          "circle-color": "#d65a57",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+        },
+      });
+      map.addLayer({
+        id: "route-rest-stop-points",
+        type: "circle",
+        source: "route-rest-stops",
+        paint: {
+          "circle-radius": 11,
+          "circle-color": "#1687a4",
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 3,
+        },
+      });
+      map.addLayer({
+        id: "route-endpoint-points",
+        type: "circle",
+        source: "route-endpoints",
+        paint: {
+          "circle-radius": 9,
+          "circle-color": [
+            "match",
+            ["get", "role"],
+            "origin",
+            "#2d72db",
+            "#e58835",
+          ],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 3,
+        },
+      });
+      map.on("click", (event) => {
+        const target = mapPickTargetRef.current;
+        if (target) {
+          onMapLocationPickRef.current(target, event.lngLat.lng, event.lngLat.lat);
+        }
+      });
+      map.on("click", "route-endpoint-points", (event: MapLayerMouseEvent) => {
+        const name = event.features?.[0]?.properties?.name;
+        if (typeof name !== "string") return;
+
+        new maplibregl.Popup({ offset: 12 })
+          .setLngLat(event.lngLat)
+          .setText(name)
+          .addTo(map);
+      });
       map.on("click", "cooling-facility-points", (event: MapLayerMouseEvent) => {
         const facility = event.features?.[0]?.properties as CoolingFacility | undefined;
         if (!facility) return;
@@ -290,10 +551,34 @@ export default function MapView() {
           .setDOMContent(createFacilityPopup(facility))
           .addTo(map);
       });
+      map.on("click", "public-toilet-points", (event: MapLayerMouseEvent) => {
+        const toilet = event.features?.[0]?.properties as PublicToilet | undefined;
+        if (!toilet) return;
+
+        new maplibregl.Popup({ offset: 10 })
+          .setLngLat(event.lngLat)
+          .setDOMContent(createToiletPopup(toilet))
+          .addTo(map);
+      });
+      map.on("click", "route-rest-stop-points", (event: MapLayerMouseEvent) => {
+        const name = event.features?.[0]?.properties?.name;
+        if (typeof name !== "string") return;
+
+        new maplibregl.Popup({ offset: 12 })
+          .setLngLat(event.lngLat)
+          .setText(name)
+          .addTo(map);
+      });
       map.on("mouseenter", "cooling-facility-points", () => {
         map.getCanvas().style.cursor = "pointer";
       });
+      map.on("mouseenter", "public-toilet-points", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
       map.on("mouseleave", "cooling-facility-points", () => {
+        map.getCanvas().style.cursor = "";
+      });
+      map.on("mouseleave", "public-toilet-points", () => {
         map.getCanvas().style.cursor = "";
       });
       setMapLoaded(true);
@@ -321,6 +606,22 @@ export default function MapView() {
         }
       });
 
+    fetch("/fac_p_07.csv")
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.text();
+      })
+      .then((text) => {
+        const parsed = parsePublicToilets(text);
+        if (parsed.length === 0) throw new Error("公廁資料中沒有有效座標。");
+        if (!cancelled) setPublicToilets(parsed);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setToiletDataError(error instanceof Error ? error.message : "無法讀取公廁資料。");
+        }
+      });
+
     return () => {
       cancelled = true;
       map.remove();
@@ -335,12 +636,18 @@ export default function MapView() {
 
     const visibleFacilities = facilities.filter((facility) =>
       (layers.cooling && Boolean(facility.coolingType || facility.stationType))
-      || (layers.water && facility.waterDispenser)
-      || (layers.restroom && facility.restroom),
+      || (layers.water && facility.waterDispenser),
     );
     source.setData(toFeatureCollection(visibleFacilities));
-
   }, [facilities, layers, mapLoaded]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const source = map?.getSource("public-toilets") as GeoJSONSource | undefined;
+    if (!mapLoaded || !source) return;
+
+    source.setData(toToiletFeatureCollection(layers.publicToilets ? publicToilets : []));
+  }, [layers.publicToilets, mapLoaded, publicToilets]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -354,6 +661,42 @@ export default function MapView() {
     mapRef.current?.resize();
   }, [mapView]);
 
+  useEffect(() => {
+    const map = mapRef.current;
+    const source = map?.getSource("walking-route") as GeoJSONSource | undefined;
+    if (!mapLoaded || !map || !source) return;
+
+    source.setData(toRouteFeatureCollection(routeCoordinates));
+    if (!routeCoordinates || routeCoordinates.length < 2) return;
+
+    const bounds = new maplibregl.LngLatBounds(routeCoordinates[0], routeCoordinates[0]);
+    routeCoordinates.slice(1).forEach((coordinate) => bounds.extend(coordinate));
+    map.fitBounds(bounds, { padding: 90, maxZoom: 16, duration: 500 });
+  }, [mapLoaded, routeCoordinates]);
+
+  useEffect(() => {
+    const source = mapRef.current?.getSource("route-rest-stops") as GeoJSONSource | undefined;
+    if (!mapLoaded || !source) return;
+
+    source.setData(toRouteStopFeatureCollection(routeStops));
+  }, [mapLoaded, routeStops]);
+
+  useEffect(() => {
+    const source = mapRef.current?.getSource("route-endpoints") as GeoJSONSource | undefined;
+    if (!mapLoaded || !source) return;
+
+    source.setData(toRouteEndpointFeatureCollection(origin, destination));
+  }, [destination, mapLoaded, origin]);
+
+  useEffect(() => {
+    if (!mapLoaded || !focusedLocation) return;
+    mapRef.current?.flyTo({
+      center: [focusedLocation.longitude, focusedLocation.latitude],
+      zoom: 15,
+      duration: 450,
+    });
+  }, [focusedLocation, mapLoaded]);
+
   const toggleLayer = (key: keyof FacilityLayers) => {
     setLayers((current) => ({ ...current, [key]: !current[key] }));
   };
@@ -365,6 +708,13 @@ export default function MapView() {
         ref={mapContainer}
         aria-label="OpenStreetMap of Taiwan"
       />
+
+      {mapPickTarget && mapView === "facilities" && (
+        <div className="map-pick-banner" role="status">
+          <span>點擊地圖選擇{mapPickTarget === "origin" ? "起點" : "目的地"}</span>
+          <button type="button" onClick={onCancelMapPick}>取消</button>
+        </div>
+      )}
 
       {mapView === "shademap" && (
         <iframe
@@ -381,7 +731,7 @@ export default function MapView() {
           type="button"
           className={mapView === "shademap" ? "active" : ""}
           aria-pressed={mapView === "shademap"}
-          onClick={() => setMapView("shademap")}
+          onClick={() => onMapViewChange("shademap")}
         >
           ShadeMap 實際陰影
         </button>
@@ -389,7 +739,7 @@ export default function MapView() {
           type="button"
           className={mapView === "facilities" ? "active" : ""}
           aria-pressed={mapView === "facilities"}
-          onClick={() => setMapView("facilities")}
+          onClick={() => onMapViewChange("facilities")}
         >
           站點與示意陰影
         </button>
@@ -402,11 +752,11 @@ export default function MapView() {
             <div>
               <strong>OpenStreetMap</strong>
               <span>
-                {dataError
-                  ? "涼適點資料載入失敗"
-                  : facilities.length > 0
-                    ? `${facilities.length} 個全台涼適點`
-                    : "正在載入涼適點…"}
+                {dataError || toiletDataError
+                  ? "部分地點資料載入失敗"
+                  : facilities.length > 0 && publicToilets.length > 0
+                    ? `${facilities.length} 個涼適點 · ${publicToilets.length} 個公廁`
+                    : "正在載入地點資料…"}
               </span>
             </div>
           </div>
@@ -446,9 +796,10 @@ export default function MapView() {
             </div>
           )}
 
-          {(dataError || tileError) && (
+          {(dataError || toiletDataError || tileError) && (
             <div className="map-error" role="status">
               {dataError && <p>無法載入涼適點：{dataError}</p>}
+              {toiletDataError && <p>無法載入公廁資料：{toiletDataError}</p>}
               {tileError && <p>載入 OSM 地圖時發生錯誤，請檢查網路連線。</p>}
             </div>
           )}
@@ -473,8 +824,12 @@ export default function MapView() {
                 <button className={layers.water ? "active" : ""} onClick={() => toggleLayer("water")}>
                   <Droplets size={17} /> 飲水機 <span />
                 </button>
-                <button className={layers.restroom ? "active" : ""} onClick={() => toggleLayer("restroom")}>
-                  <Accessibility size={17} /> 廁所 <span />
+                <button
+                  className={layers.publicToilets ? "active" : ""}
+                  onClick={() => toggleLayer("publicToilets")}
+                  aria-pressed={layers.publicToilets}
+                >
+                  <Accessibility size={17} /> 公廁 <span />
                 </button>
               </div>
             )}
@@ -483,7 +838,7 @@ export default function MapView() {
             </button>
           </div>
 
-          <div className="map-attribution-note">涼適點資料：環境部 Cool Map；陰影為示意資料</div>
+          <div className="map-attribution-note">涼適點／公廁：本機資料集；步行路線：Valhalla / OpenStreetMap</div>
         </>
       )}
     </div>
