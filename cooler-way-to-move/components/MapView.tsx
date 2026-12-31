@@ -189,38 +189,44 @@ function addPopupLine(container: HTMLElement, label: string, value: string) {
   container.append(line);
 }
 
-function createFacilityPopup(facility: CoolingFacility): HTMLElement {
+function createFacilityPopup(facility: CoolingFacility, language: "en" | "zh"): HTMLElement {
   const content = document.createElement("div");
   content.className = "facility-popup";
   const title = document.createElement("strong");
   title.textContent = facility.name;
   content.append(title);
-  addPopupLine(content, "行政區", facility.district);
-  addPopupLine(content, "地址", facility.address);
-  addPopupLine(content, "營業時間", facility.openingHours);
-  addPopupLine(content, "類型", facility.stationType || facility.coolingType);
+  const labels = language === "zh"
+    ? { district: "行政區", address: "地址", hours: "營業時間", type: "類型", facilities: "設施", air: "冷氣", restroom: "廁所", water: "飲水機", accessible: "無障礙" }
+    : { district: "District", address: "Address", hours: "Opening hours", type: "Type", facilities: "Facilities", air: "Air conditioning", restroom: "Restroom", water: "Water dispenser", accessible: "Accessible" };
+  addPopupLine(content, labels.district, facility.district);
+  addPopupLine(content, labels.address, facility.address);
+  addPopupLine(content, labels.hours, facility.openingHours);
+  addPopupLine(content, labels.type, facility.stationType || facility.coolingType);
   const amenities = [
-    facility.airConditioning && "冷氣",
-    facility.restroom && "廁所",
-    facility.waterDispenser && "飲水機",
-    facility.accessible && "無障礙",
+    facility.airConditioning && labels.air,
+    facility.restroom && labels.restroom,
+    facility.waterDispenser && labels.water,
+    facility.accessible && labels.accessible,
   ].filter(Boolean);
-  addPopupLine(content, "設施", amenities.join("、"));
+  addPopupLine(content, labels.facilities, amenities.join(language === "zh" ? "、" : ", "));
   return content;
 }
 
-function createToiletPopup(toilet: PublicToilet): HTMLElement {
+function createToiletPopup(toilet: PublicToilet, language: "en" | "zh"): HTMLElement {
   const content = document.createElement("div");
   content.className = "facility-popup";
   const title = document.createElement("strong");
   title.textContent = toilet.name;
   content.append(title);
-  addPopupLine(content, "地址", toilet.address);
-  addPopupLine(content, "里別", toilet.village);
-  addPopupLine(content, "類型", toilet.type);
-  addPopupLine(content, "評等", toilet.grade);
-  addPopupLine(content, "管理單位", toilet.administration);
-  addPopupLine(content, "尿布台", toilet.diaperChanging ? "有" : "");
+  const labels = language === "zh"
+    ? { address: "地址", village: "里別", type: "類型", grade: "評等", administration: "管理單位", diaper: "尿布台", yes: "有" }
+    : { address: "Address", village: "Village", type: "Type", grade: "Grade", administration: "Administration", diaper: "Baby-changing", yes: "Yes" };
+  addPopupLine(content, labels.address, toilet.address);
+  addPopupLine(content, labels.village, toilet.village);
+  addPopupLine(content, labels.type, toilet.type);
+  addPopupLine(content, labels.grade, toilet.grade);
+  addPopupLine(content, labels.administration, toilet.administration);
+  addPopupLine(content, labels.diaper, toilet.diaperChanging ? labels.yes : "");
   return content;
 }
 
@@ -320,6 +326,7 @@ type MapViewProps = {
   origin: RouteLocation | undefined;
   destination: RouteLocation | undefined;
   focusedLocation: RouteLocation | null;
+  language: "en" | "zh";
   mapPickTarget: "origin" | "destination" | null;
   onMapLocationPick: (
     target: "origin" | "destination",
@@ -337,15 +344,66 @@ export default function MapView({
   origin,
   destination,
   focusedLocation,
+  language,
   mapPickTarget,
   onMapLocationPick,
   onCancelMapPick,
   mapView,
   onMapViewChange,
 }: MapViewProps) {
+  const mapText = language === "zh"
+    ? {
+      pickOrigin: "點擊地圖選擇起點",
+      pickDestination: "點擊地圖選擇目的地",
+      cancel: "取消",
+      shadeMap: "ShadeMap 實際陰影",
+      facilities: "站點與示意陰影",
+      chooseSource: "選擇地圖來源",
+      partialData: "部分地點資料載入失敗",
+      loadingData: "正在載入地點資料…",
+      shadeDemo: "陰影示意",
+      nonLive: "非即時資料",
+      shadeSource: "參考 ShadeMap 原始視角",
+      choosePeriod: "選擇陰影時段",
+      moreShade: "較多遮蔭",
+      partialShade: "部分遮蔭",
+      coolingPoints: "涼適點",
+      toilets: "公廁",
+      water: "飲水機",
+      shadow: "陰影示意",
+      layers: "地圖圖層",
+      closeLayers: "關閉圖層選單",
+      mapLayers: "圖層",
+      mapData: "涼適點／公廁：本機資料集；步行路線：Valhalla / OpenStreetMap",
+    }
+    : {
+      pickOrigin: "Click the map to choose the origin",
+      pickDestination: "Click the map to choose the destination",
+      cancel: "Cancel",
+      shadeMap: "ShadeMap live shade",
+      facilities: "Facilities & demo shade",
+      chooseSource: "Choose map source",
+      partialData: "Some location data failed to load",
+      loadingData: "Loading location data…",
+      shadeDemo: "Shade preview",
+      nonLive: "Demo data",
+      shadeSource: "View original ShadeMap",
+      choosePeriod: "Choose shade period",
+      moreShade: "More shade",
+      partialShade: "Partial shade",
+      coolingPoints: "Cooling places",
+      toilets: "Public toilets",
+      water: "Water stations",
+      shadow: "Shade preview",
+      layers: "Map layers",
+      closeLayers: "Close layer menu",
+      mapLayers: "Layers",
+      mapData: "Cooling places / toilets: local datasets; walking routes: Valhalla / OpenStreetMap",
+    };
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const mapPickTargetRef = useRef(mapPickTarget);
+  const languageRef = useRef(language);
   const onMapLocationPickRef = useRef(onMapLocationPick);
   const [facilities, setFacilities] = useState<CoolingFacility[]>([]);
   const [publicToilets, setPublicToilets] = useState<PublicToilet[]>([]);
@@ -369,6 +427,10 @@ export default function MapView({
       mapRef.current.getCanvas().style.cursor = mapPickTarget ? "crosshair" : "";
     }
   }, [mapPickTarget, onMapLocationPick]);
+
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
 
   useEffect(() => {
     const container = mapContainer.current;
@@ -548,7 +610,7 @@ export default function MapView({
 
         new maplibregl.Popup({ offset: 10 })
           .setLngLat(event.lngLat)
-          .setDOMContent(createFacilityPopup(facility))
+          .setDOMContent(createFacilityPopup(facility, languageRef.current))
           .addTo(map);
       });
       map.on("click", "public-toilet-points", (event: MapLayerMouseEvent) => {
@@ -557,7 +619,7 @@ export default function MapView({
 
         new maplibregl.Popup({ offset: 10 })
           .setLngLat(event.lngLat)
-          .setDOMContent(createToiletPopup(toilet))
+          .setDOMContent(createToiletPopup(toilet, languageRef.current))
           .addTo(map);
       });
       map.on("click", "route-rest-stop-points", (event: MapLayerMouseEvent) => {
@@ -711,8 +773,8 @@ export default function MapView({
 
       {mapPickTarget && mapView === "facilities" && (
         <div className="map-pick-banner" role="status">
-          <span>點擊地圖選擇{mapPickTarget === "origin" ? "起點" : "目的地"}</span>
-          <button type="button" onClick={onCancelMapPick}>取消</button>
+          <span>{mapPickTarget === "origin" ? mapText.pickOrigin : mapText.pickDestination}</span>
+          <button type="button" onClick={onCancelMapPick}>{mapText.cancel}</button>
         </div>
       )}
 
@@ -726,14 +788,14 @@ export default function MapView({
         />
       )}
 
-      <div className="map-view-switch" role="group" aria-label="選擇地圖來源">
+      <div className="map-view-switch" role="group" aria-label={mapText.chooseSource}>
         <button
           type="button"
           className={mapView === "shademap" ? "active" : ""}
           aria-pressed={mapView === "shademap"}
           onClick={() => onMapViewChange("shademap")}
         >
-          ShadeMap 實際陰影
+          {mapText.shadeMap}
         </button>
         <button
           type="button"
@@ -741,7 +803,7 @@ export default function MapView({
           aria-pressed={mapView === "facilities"}
           onClick={() => onMapViewChange("facilities")}
         >
-          站點與示意陰影
+          {mapText.facilities}
         </button>
       </div>
 
@@ -753,10 +815,12 @@ export default function MapView({
               <strong>OpenStreetMap</strong>
               <span>
                 {dataError || toiletDataError
-                  ? "部分地點資料載入失敗"
+                  ? mapText.partialData
                   : facilities.length > 0 && publicToilets.length > 0
-                    ? `${facilities.length} 個涼適點 · ${publicToilets.length} 個公廁`
-                    : "正在載入地點資料…"}
+                    ? language === "zh"
+                      ? `${facilities.length} 個涼適點 · ${publicToilets.length} 個公廁`
+                      : `${facilities.length} cooling places · ${publicToilets.length} public toilets`
+                    : mapText.loadingData}
               </span>
             </div>
           </div>
@@ -765,8 +829,8 @@ export default function MapView({
             <div className="shade-demo-panel">
               <div className="shade-demo-heading">
                 <Umbrella size={15} />
-                <strong>陰影示意</strong>
-                <span>非即時資料</span>
+                <strong>{mapText.shadeDemo}</strong>
+                <span>{mapText.nonLive}</span>
               </div>
               <a
                 className="shade-source-link"
@@ -774,9 +838,9 @@ export default function MapView({
                 target="_blank"
                 rel="noreferrer"
               >
-                參考 ShadeMap 原始視角
+                {mapText.shadeSource}
               </a>
-              <div className="shade-time-options" role="group" aria-label="選擇陰影時段">
+              <div className="shade-time-options" role="group" aria-label={mapText.choosePeriod}>
                 {SHADE_PERIODS.map((period) => (
                   <button
                     key={period.id}
@@ -790,8 +854,8 @@ export default function MapView({
                 ))}
               </div>
               <div className="shade-legend">
-                <span><i className="shade-swatch shade-high" />較多遮蔭</span>
-                <span><i className="shade-swatch shade-partial" />部分遮蔭</span>
+                <span><i className="shade-swatch shade-high" />{mapText.moreShade}</span>
+                <span><i className="shade-swatch shade-partial" />{mapText.partialShade}</span>
               </div>
             </div>
           )}
@@ -808,37 +872,37 @@ export default function MapView({
             {layersOpen && (
               <div className="layer-menu">
                 <div className="layer-menu-heading">
-                  <strong>地圖圖層</strong>
-                  <button onClick={() => setLayersOpen(false)} aria-label="關閉圖層選單"><X size={16} /></button>
+                  <strong>{mapText.layers}</strong>
+                  <button onClick={() => setLayersOpen(false)} aria-label={mapText.closeLayers}><X size={16} /></button>
                 </div>
                 <button className={layers.cooling ? "active" : ""} onClick={() => toggleLayer("cooling")}>
-                  <MapPin size={17} /> 涼適點 <span />
+                  <MapPin size={17} /> {mapText.coolingPoints} <span />
                 </button>
                 <button
                   className={shadowsVisible ? "active" : ""}
                   onClick={() => setShadowsVisible((visible) => !visible)}
                   aria-pressed={shadowsVisible}
                 >
-                  <Umbrella size={17} /> 陰影示意 <span />
+                  <Umbrella size={17} /> {mapText.shadow} <span />
                 </button>
                 <button className={layers.water ? "active" : ""} onClick={() => toggleLayer("water")}>
-                  <Droplets size={17} /> 飲水機 <span />
+                  <Droplets size={17} /> {mapText.water} <span />
                 </button>
                 <button
                   className={layers.publicToilets ? "active" : ""}
                   onClick={() => toggleLayer("publicToilets")}
                   aria-pressed={layers.publicToilets}
                 >
-                  <Accessibility size={17} /> 公廁 <span />
+                  <Accessibility size={17} /> {mapText.toilets} <span />
                 </button>
               </div>
             )}
             <button className="layers-button" onClick={() => setLayersOpen((open) => !open)}>
-              <Layers3 size={18} /> 圖層
+              <Layers3 size={18} /> {mapText.mapLayers}
             </button>
           </div>
 
-          <div className="map-attribution-note">涼適點／公廁：本機資料集；步行路線：Valhalla / OpenStreetMap</div>
+          <div className="map-attribution-note">{mapText.mapData}</div>
         </>
       )}
     </div>

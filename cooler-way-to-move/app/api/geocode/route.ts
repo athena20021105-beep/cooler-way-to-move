@@ -99,11 +99,13 @@ export async function POST(request: Request) {
   }
 
   const query = body.query.trim();
-  const cached = searchCache.get(query.toLocaleLowerCase());
+  const language = body.language === "en" ? "en" : "zh-TW";
+  const cacheKey = `${language}:${query.toLocaleLowerCase()}`;
+  const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return NextResponse.json({ places: cached.places });
   }
-  if (cached) searchCache.delete(query.toLocaleLowerCase());
+  if (cached) searchCache.delete(cacheKey);
 
   let searchUrl: URL;
   try {
@@ -117,7 +119,7 @@ export async function POST(request: Request) {
   searchUrl.searchParams.set("format", "jsonv2");
   searchUrl.searchParams.set("countrycodes", "tw");
   searchUrl.searchParams.set("limit", "5");
-  searchUrl.searchParams.set("accept-language", "zh-TW");
+  searchUrl.searchParams.set("accept-language", language);
 
   let upstreamResponse: Response;
   try {
@@ -125,7 +127,7 @@ export async function POST(request: Request) {
     upstreamResponse = await fetch(searchUrl, {
       headers: {
         "User-Agent": "CoolerWayToMove/0.1 (https://github.com/athena20021105-beep/cooler-way-to-move)",
-        "Accept-Language": "zh-TW",
+        "Accept-Language": language,
       },
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
@@ -172,7 +174,7 @@ export async function POST(request: Request) {
     const oldestQuery = searchCache.keys().next().value;
     if (oldestQuery !== undefined) searchCache.delete(oldestQuery);
   }
-  searchCache.set(query.toLocaleLowerCase(), {
+  searchCache.set(cacheKey, {
     expiresAt: Date.now() + CACHE_TTL_MS,
     places,
   });

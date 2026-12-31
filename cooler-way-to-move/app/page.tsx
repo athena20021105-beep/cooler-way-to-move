@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import {
   CloudSun,
   ChevronDown,
@@ -41,13 +41,100 @@ const MAX_REST_STOP_ROUTE_DURATION_SECONDS = 24 * 60 * 60;
 
 type MapPickTarget = "origin" | "destination";
 type PlaceSearchResult = RouteLocation & { displayName: string };
+type Language = "en" | "zh";
 
-const routePlaces: RouteLocation[] = [
-  { id: "tainan-station", name: "Tainan Station", latitude: 22.9975, longitude: 120.2123 },
-  { id: "chihkan-tower", name: "Chihkan Tower", latitude: 22.9975, longitude: 120.2028 },
-  { id: "tainan-art-museum", name: "Tainan Art Museum", latitude: 22.9909, longitude: 120.2043 },
-  { id: "lin-department-store", name: "Lin Department Store", latitude: 22.9933, longitude: 120.2023 },
-  { id: "hayashi-department-store", name: "Hayashi Department Store", latitude: 22.99259, longitude: 120.20507 },
+type LocalizedRouteLocation = RouteLocation & {
+  nameZh: string;
+  nameEn: string;
+};
+
+const translations = {
+  en: {
+    openMenu: "Open menu", plan: "Plan", explore: "Explore", myTrips: "My trips",
+    planWalk: "Plan your walk", where: "Where are we going?", tripSettings: "Trip settings",
+    weatherLabel: "Current weather", sunny: "Sunny · feels like 35°C",
+    routePreferences: "Route preferences", cooler: "Cooler route", shade: "More shade",
+    fastest: "Fastest", short: "Short route", starting: "Starting point", destination: "Destination",
+    stop: "Stop", addStop: "Add a stop", leave: "Leave now",
+    walkingRoute: "Walking route", ready: "Ready to plan", routeNote: "Routes use the pedestrian network. For live turn-by-turn guidance, open the route in Google Maps.",
+    distance: "Distance", estimated: "Estimated walk", directions: "Turn-by-turn directions",
+    recalculate: "Recalculate route", findRoute: "Find walking route", googleNav: "Start navigation in Google Maps",
+    searchPlace: "Search a Taiwan address or place", searchDestination: "Destination", searchOrigin: "Origin",
+    searchPlaceholder: "e.g. Anping Fort, Tainan", searchAria: "Search places", setAs: "Set as",
+    searchSending: "Search text is sent to OpenStreetMap; do not enter private addresses.",
+    nominatimPolicy: "Nominatim usage policy", searching: "Searching Taiwan places…",
+    aiRest: "AI rest stops", aiRestHint: "Recommended for walks over 30 minutes",
+    restDistance: "About", fromRoute: "from the original route", restDisclaimer: "Cooling places are based on database information; verify seating, air conditioning and opening status onsite.",
+    removeRest: "Remove rest stop", mapOrigin: "Choose origin on the map", mapDestination: "Choose destination on the map",
+    home: "Home", map: "Map", profile: "Profile", steps: "steps", min: "min",
+    mainNavAria: "Main navigation", profileAria: "Open profile", tripSettingsAria: "Trip settings",
+    removeStop: "Remove stop", mapOriginAria: "Choose origin on the map", mapDestinationAria: "Choose destination on the map",
+    searchTargetAria: "Apply search result to", restAria: "AI rest stop recommendations", mobileNavAria: "Mobile navigation",
+    searchMin: "Enter at least 2 characters for a place name or address.",
+    cannotSearch: "Unable to search places.", invalidSearch: "The place search service returned invalid data.",
+    noPlaces: "No matching Taiwan place found. Try another keyword.",
+    searchFailed: "An error occurred while searching places.",
+    sameLocation: "Choose different origin and destination locations.",
+    calculating: "Calculating walking route…", under30: "Estimated walking time is under 30 minutes, so no rest stops are added.",
+    routeTooLarge: "AI rest stops support routes up to 200 km or 24 hours. The basic route is retained.",
+    stopLimit: "The route has reached its stop limit, so no more AI rest stops can be added.",
+    findingRest: "Finding cooling places along the route…", noRest: "No suitable cooling place was found nearby. The original route is retained.",
+    addingRest: "Adding rest stops and recalculating route…",
+    restAdded: "rest stop(s) added along the route", restUnavailable: "AI rest-stop recommendations are temporarily unavailable. The basic route is still usable.",
+    routeErrorPrefix: "The basic route was calculated, but AI rest stops could not be completed:",
+    routeFailed: "An error occurred while calculating the walking route.",
+    restRemoved: "Rest stop removed. Recalculate to prevent this location from being recommended again.",
+    routeInvalid: "The route service returned invalid data.",
+    restInvalid: "The AI rest-stop service returned invalid data.",
+    cannotRoute: "Unable to calculate walking route.", cannotRest: "Unable to recommend rest stops.",
+  },
+  zh: {
+    openMenu: "開啟選單", plan: "規劃", explore: "探索", myTrips: "我的行程",
+    planWalk: "規劃步行", where: "我們要去哪裡？", tripSettings: "行程設定",
+    weatherLabel: "目前天氣", sunny: "晴天 · 體感 35°C",
+    routePreferences: "路線偏好", cooler: "涼適路線", shade: "較多遮蔭",
+    fastest: "最快路線", short: "最短路線", starting: "起點", destination: "目的地",
+    stop: "停留點", addStop: "新增停留點", leave: "現在出發",
+    walkingRoute: "步行路線", ready: "準備規劃", routeNote: "路線使用步行交通網路。若需即時導航，請在 Google Maps 開啟路線。",
+    distance: "距離", estimated: "預估步行時間", directions: "逐步導航",
+    recalculate: "重新計算路線", findRoute: "尋找步行路線", googleNav: "在 Google Maps 開始導航",
+    searchPlace: "搜尋台灣地址或地點", searchDestination: "目的地", searchOrigin: "起點",
+    searchPlaceholder: "例如：台南安平古堡", searchAria: "搜尋地點", setAs: "設為",
+    searchSending: "搜尋文字會傳送至 OpenStreetMap；請勿輸入私人地址。",
+    nominatimPolicy: "Nominatim 使用政策", searching: "正在搜尋台灣地點…",
+    aiRest: "AI 途中休息點", aiRestHint: "步行 30 分鐘以上推薦",
+    restDistance: "距原路線約", fromRoute: "", restDisclaimer: "涼適點依資料庫資訊；超商座位、空調與營業狀態請現場確認。",
+    removeRest: "移除休息點", mapOrigin: "在地圖選擇起點", mapDestination: "在地圖選擇目的地",
+    home: "首頁", map: "地圖", profile: "個人資料", steps: "步驟", min: "分鐘",
+    mainNavAria: "主要導覽", profileAria: "個人資料", tripSettingsAria: "行程設定",
+    removeStop: "移除停留點", mapOriginAria: "在地圖選擇起點", mapDestinationAria: "在地圖選擇目的地",
+    searchTargetAria: "套用搜尋結果至", restAria: "AI 休息點推薦", mobileNavAria: "手機導覽",
+    searchMin: "請輸入至少 2 個字元的地點名稱或地址。",
+    cannotSearch: "無法搜尋地點。", invalidSearch: "地點搜尋服務回傳的資料格式無效。",
+    noPlaces: "找不到符合的台灣地點，請換個關鍵字再試。",
+    searchFailed: "搜尋地點時發生錯誤。",
+    sameLocation: "請選擇不同的起點和目的地。",
+    calculating: "正在計算步行路線…", under30: "預估步行未達 30 分鐘，暫不自動安排休息點。",
+    routeTooLarge: "AI 休息點目前僅支援 200 公里或 24 小時內的路線，已保留基本路線。",
+    stopLimit: "目前路線已達停留點上限，無法再加入 AI 休息點。",
+    findingRest: "正在尋找沿線涼適點…", noRest: "沿線附近沒有合適的涼適點資料，已保留原路線。",
+    addingRest: "正在加入休息點並重新規劃路線…",
+    restAdded: "個沿線休息點", restUnavailable: "AI 休息點推薦暫時無法使用，基本路線仍可使用。",
+    routeErrorPrefix: "基本路線已計算，但無法完成 AI 休息點推薦：",
+    routeFailed: "計算步行路線時發生錯誤。",
+    restRemoved: "已移除休息點；重新計算路線後，AI 不會再次推薦此地點。",
+    routeInvalid: "路線服務回傳的資料格式無效。",
+    restInvalid: "AI 休息點服務回傳的資料格式無效。",
+    cannotRoute: "無法計算步行路線。", cannotRest: "無法推薦中途休息點。",
+  },
+} as const;
+
+const routePlaces: LocalizedRouteLocation[] = [
+  { id: "tainan-station", name: "Tainan Station", nameZh: "台南火車站", nameEn: "Tainan Station", latitude: 22.9975, longitude: 120.2123 },
+  { id: "chihkan-tower", name: "Chihkan Tower", nameZh: "赤崁樓", nameEn: "Chihkan Tower", latitude: 22.9975, longitude: 120.2028 },
+  { id: "tainan-art-museum", name: "Tainan Art Museum", nameZh: "臺南市美術館", nameEn: "Tainan Art Museum", latitude: 22.9909, longitude: 120.2043 },
+  { id: "lin-department-store", name: "Lin Department Store", nameZh: "林百貨", nameEn: "Lin Department Store", latitude: 22.9933, longitude: 120.2023 },
+  { id: "hayashi-department-store", name: "Hayashi Department Store", nameZh: "林百貨後壁店", nameEn: "Hayashi Department Store", latitude: 22.99259, longitude: 120.20507 },
 ];
 
 function formatDistance(distanceMeters: number): string {
@@ -56,8 +143,12 @@ function formatDistance(distanceMeters: number): string {
     : `${Math.round(distanceMeters)} m`;
 }
 
-function formatDuration(durationSeconds: number): string {
-  return `${Math.max(1, Math.round(durationSeconds / 60))} min`;
+function getLocalizedPlaceName(place: LocalizedRouteLocation, language: Language): string {
+  return language === "zh" ? place.nameZh : place.nameEn;
+}
+
+function formatDuration(durationSeconds: number, language: Language): string {
+  return `${Math.max(1, Math.round(durationSeconds / 60))}${language === "zh" ? " 分鐘" : " min"}`;
 }
 
 function getGoogleMapsDirectionsUrl(waypoints: RouteLocation[]): string {
@@ -175,6 +266,7 @@ function isPlaceSearchResponse(value: unknown): value is { places: PlaceSearchRe
 }
 
 export default function Home() {
+  const [language, setLanguage] = useState<Language>("en");
   const [mapView, setMapView] = useState<MapViewMode>("facilities");
   const [originId, setOriginId] = useState("tainan-station");
   const [destinationId, setDestinationId] = useState("hayashi-department-store");
@@ -194,8 +286,29 @@ export default function Home() {
   const [routing, setRouting] = useState(false);
   const [routingStatus, setRoutingStatus] = useState("");
   const [restStopMessage, setRestStopMessage] = useState("");
+  const t = translations[language];
 
-  const availablePlaces = [...routePlaces, ...customPlaces];
+  useEffect(() => {
+    const savedLanguage = window.localStorage.getItem("cooler-language");
+    if (savedLanguage === "en" || savedLanguage === "zh") {
+      setLanguage(savedLanguage);
+      document.documentElement.lang = savedLanguage === "zh" ? "zh-TW" : "en";
+    }
+  }, []);
+
+  const changeLanguage = (nextLanguage: Language) => {
+    setLanguage(nextLanguage);
+    window.localStorage.setItem("cooler-language", nextLanguage);
+    document.documentElement.lang = nextLanguage === "zh" ? "zh-TW" : "en";
+  };
+
+  const availablePlaces: RouteLocation[] = [
+    ...routePlaces.map((place) => ({
+      ...place,
+      name: getLocalizedPlaceName(place, language),
+    })),
+    ...customPlaces,
+  ];
   const origin = availablePlaces.find((place) => place.id === originId);
   const destination = availablePlaces.find((place) => place.id === destinationId);
   const selectedStops = stops.flatMap((name) => {
@@ -221,7 +334,7 @@ export default function Home() {
     event.preventDefault();
     const query = searchQuery.trim();
     if (query.length < 2) {
-      setSearchError("請輸入至少 2 個字元的地點名稱或地址。");
+      setSearchError(t.searchMin);
       setSearchResults([]);
       return;
     }
@@ -233,22 +346,22 @@ export default function Home() {
       const response = await fetch("/api/geocode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
+        body: JSON.stringify({ query, language }),
       });
       const payload: unknown = await response.json();
       if (!response.ok) {
-        throw new Error(getRouteApiError(payload) ?? "無法搜尋地點。");
+        throw new Error(getRouteApiError(payload) ?? t.cannotSearch);
       }
       if (!isPlaceSearchResponse(payload)) {
-        throw new Error("地點搜尋服務回傳的資料格式無效。");
+        throw new Error(t.invalidSearch);
       }
       if (payload.places.length === 0) {
-        setSearchError("找不到符合的台灣地點，請換個關鍵字再試。");
+        setSearchError(t.noPlaces);
         return;
       }
       setSearchResults(payload.places);
     } catch (error) {
-      setSearchError(error instanceof Error ? error.message : "搜尋地點時發生錯誤。");
+      setSearchError(error instanceof Error ? error.message : t.searchFailed);
     } finally {
       setSearchingPlaces(false);
     }
@@ -275,7 +388,9 @@ export default function Home() {
   ) => {
     const place: RouteLocation = {
       id: `map-pin-${crypto.randomUUID()}`,
-      name: `Map pin ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
+      name: language === "zh"
+        ? `地圖標記 ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+        : `Map pin ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`,
       latitude,
       longitude,
     };
@@ -305,12 +420,12 @@ export default function Home() {
 
   const calculateRoute = async () => {
     if (!origin || !destination || origin.id === destination.id) {
-      setRouteError("請選擇不同的起點和目的地。");
+      setRouteError(t.sameLocation);
       return;
     }
 
     setRouting(true);
-    setRoutingStatus("正在計算步行路線…");
+    setRoutingStatus(t.calculating);
     setRoute(null);
     setRestStops([]);
     setRouteError("");
@@ -323,14 +438,14 @@ export default function Home() {
       hasCalculatedBaseRoute = true;
 
       if (initialRoute.durationSeconds < MIN_REST_STOP_DURATION_SECONDS) {
-        setRestStopMessage("預估步行未達 30 分鐘，暫不自動安排休息點。");
+        setRestStopMessage(t.under30);
         return;
       }
       if (
         initialRoute.distanceMeters > MAX_REST_STOP_ROUTE_DISTANCE_METERS
         || initialRoute.durationSeconds > MAX_REST_STOP_ROUTE_DURATION_SECONDS
       ) {
-        setRestStopMessage("AI 休息點目前僅支援 200 公里或 24 小時內的路線，已保留基本路線。");
+        setRestStopMessage(t.routeTooLarge);
         return;
       }
       const maxRestStops = Math.min(
@@ -338,11 +453,11 @@ export default function Home() {
         MAX_ROUTE_LOCATIONS - baseWaypoints.length,
       );
       if (maxRestStops === 0) {
-        setRestStopMessage("目前路線已達停留點上限，無法再加入 AI 休息點。");
+        setRestStopMessage(t.stopLimit);
         return;
       }
 
-      setRoutingStatus("正在尋找沿線涼適點…");
+      setRoutingStatus(t.findingRest);
       const recommendations = await requestRestStopRecommendations(
         initialRoute,
         baseWaypoints,
@@ -350,11 +465,11 @@ export default function Home() {
         excludedRestStopIds,
       );
       if (recommendations.length === 0) {
-        setRestStopMessage("沿線附近沒有合適的涼適點資料，已保留原路線。");
+        setRestStopMessage(t.noRest);
         return;
       }
 
-      setRoutingStatus("正在加入休息點並重新規劃路線…");
+      setRoutingStatus(t.addingRest);
       const finalStops = orderStopsAlongRoute(
         initialRoute.coordinates,
         [...selectedStops, ...recommendations],
@@ -364,15 +479,17 @@ export default function Home() {
       );
       setRestStops(recommendations);
       setRoute(finalRoute);
-      setRestStopMessage(`AI 已加入 ${recommendations.length} 個沿線休息點。`);
+      setRestStopMessage(language === "zh"
+        ? `AI 已加入 ${recommendations.length} 個沿線休息點。`
+        : `AI added ${recommendations.length} ${t.restAdded}.`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "計算步行路線時發生錯誤。";
+      const message = error instanceof Error ? error.message : t.routeFailed;
       if (hasCalculatedBaseRoute) {
-        setRestStopMessage("AI 休息點推薦暫時無法使用，基本路線仍可使用。");
+        setRestStopMessage(t.restUnavailable);
       }
       setRouteError(
         hasCalculatedBaseRoute
-          ? `基本路線已計算，但無法完成 AI 休息點推薦：${message}`
+          ? `${t.routeErrorPrefix}${message}`
           : message,
       );
     } finally {
@@ -386,13 +503,13 @@ export default function Home() {
     setExcludedRestStopIds((current) => current.includes(id) ? current : [...current, id]);
     setRoute(null);
     setRouteError("");
-    setRestStopMessage("已移除休息點；重新計算路線後，AI 不會再次推薦此地點。");
+    setRestStopMessage(t.restRemoved);
   };
 
   return (
     <main className="app-shell">
       <header className="topbar">
-        <button className="mobile-menu" aria-label="Open menu"><Menu size={22} /></button>
+        <button className="mobile-menu" aria-label={t.openMenu}><Menu size={22} /></button>
         <a className="brand" href="#" aria-label="Cooler Way to Move home">
           <span className="brand-mark"><Sun size={23} strokeWidth={2.4} /></span>
           <span className="brand-name">
@@ -401,15 +518,24 @@ export default function Home() {
           </span>
         </a>
 
-        <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#">Plan</a>
-          <a href="#">Explore</a>
-          <a href="#">My trips</a>
+        <nav className="main-nav" aria-label={t.mainNavAria}>
+          <a className="nav-active" href="#">{t.plan}</a>
+          <a href="#">{t.explore}</a>
+          <a href="#">{t.myTrips}</a>
         </nav>
 
         <div className="header-actions">
-          <button className="language-button"><Languages size={18} /><span>EN</span><ChevronDown size={14} /></button>
-          <button className="profile-button" aria-label="Open profile"><CircleUserRound size={23} /></button>
+          <button
+            className="language-button"
+            type="button"
+            aria-label={language === "en" ? "Switch to Traditional Chinese" : "切換至英文"}
+            title={language === "en" ? "Switch to Traditional Chinese" : "Switch to English"}
+            onClick={() => changeLanguage(language === "en" ? "zh" : "en")}
+          >
+            <Languages size={18} />
+            <span>{language === "en" ? "中文" : "EN"}</span>
+          </button>
+          <button className="profile-button" aria-label={t.profileAria}><CircleUserRound size={23} /></button>
         </div>
       </header>
 
@@ -417,17 +543,17 @@ export default function Home() {
         <aside className="planning-panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">Plan your walk</p>
-              <h1>Where are we going?</h1>
+              <p className="eyebrow">{t.planWalk}</p>
+              <h1>{t.where}</h1>
             </div>
-            <button className="icon-button" aria-label="Trip settings"><Settings2 size={18} /></button>
+            <button className="icon-button" aria-label={t.tripSettingsAria}><Settings2 size={18} /></button>
           </div>
 
-          <div className="weather-card" aria-label="Current weather">
+          <div className="weather-card" aria-label={t.weatherLabel}>
             <div className="weather-main">
               <span className="weather-location"><MapPin size={13} /> Tainan</span>
               <strong><CloudSun size={28} /> 32°C</strong>
-              <small>Sunny · feels like 35°C</small>
+              <small>{t.sunny}</small>
             </div>
             <div className="weather-stats">
               <span><Droplets size={14} /> 58%</span>
@@ -436,14 +562,14 @@ export default function Home() {
             </div>
           </div>
 
-          <div className="route-presets" aria-label="Route preferences">
+          <div className="route-presets" aria-label={t.routePreferences}>
             <button className="route-preset active" type="button">
               <span className="preset-icon shade"><Sun size={16} /></span>
-              <span><strong>Cooler route</strong><small>More shade</small></span>
+              <span><strong>{t.cooler}</strong><small>{t.shade}</small></span>
             </button>
             <button className="route-preset" type="button">
               <span className="preset-icon fast"><Navigation size={16} /></span>
-              <span><strong>Fastest</strong><small>Short route</small></span>
+              <span><strong>{t.fastest}</strong><small>{t.short}</small></span>
             </button>
           </div>
 
@@ -451,7 +577,7 @@ export default function Home() {
             <div className="location-row">
               <span className="route-dot start-dot" />
               <div className="location-field">
-                <label>Starting point</label>
+                <label>{t.starting}</label>
                 <div>
                   <MapPin size={16} />
                   <select
@@ -469,7 +595,7 @@ export default function Home() {
                       );
                       clearRoute();
                     }}
-                    aria-label="Starting point"
+                    aria-label={t.starting}
                   >
                     {availablePlaces.map((place) => (
                       <option key={place.id} value={place.id} disabled={place.id === destinationId}>
@@ -482,7 +608,7 @@ export default function Home() {
               <button
                 type="button"
                 className="map-pick-button"
-                aria-label="在地圖選擇起點"
+                aria-label={t.mapOriginAria}
                 onClick={() => {
                   setMapView("facilities");
                   setMapPickTarget("origin");
@@ -496,7 +622,7 @@ export default function Home() {
               <div className="location-row stop-row" key={stop}>
                 <span className="route-dot stop-dot">{index + 1}</span>
                 <div className="location-field">
-                  <label>Stop {index + 1}</label>
+                  <label>{t.stop} {index + 1}</label>
                   <div>
                     <MapPin size={16} />
                     <select
@@ -507,18 +633,20 @@ export default function Home() {
                         );
                         clearRoute();
                       }}
-                      aria-label={`Stop ${index + 1}`}
+                      aria-label={`${t.stop} ${index + 1}`}
                     >
                       {routePlaces
                         .filter((place) => place.id !== originId && place.id !== destinationId)
                         .map((place) => (
-                          <option key={place.id} value={place.name}>{place.name}</option>
+                          <option key={place.id} value={place.name}>
+                            {getLocalizedPlaceName(place, language)}
+                          </option>
                         ))}
                     </select>
                   </div>
                   <button
                     className="remove-stop"
-                    aria-label={`Remove ${stop}`}
+                    aria-label={`${t.removeStop} ${stop}`}
                     onClick={() => {
                       setStops((current) => current.filter((_, itemIndex) => itemIndex !== index));
                       clearRoute();
@@ -533,7 +661,7 @@ export default function Home() {
             <div className="location-row">
               <span className="route-dot end-dot" />
               <div className="location-field">
-                <label>Destination</label>
+                <label>{t.destination}</label>
                 <div>
                   <MapPin size={16} />
                   <select
@@ -551,7 +679,7 @@ export default function Home() {
                       );
                       clearRoute();
                     }}
-                    aria-label="Destination"
+                    aria-label={t.destination}
                   >
                     {availablePlaces.map((place) => (
                       <option key={place.id} value={place.id} disabled={place.id === originId}>
@@ -564,7 +692,7 @@ export default function Home() {
               <button
                 type="button"
                 className="map-pick-button"
-                aria-label="在地圖選擇目的地"
+                aria-label={t.mapDestinationAria}
                 onClick={() => {
                   setMapView("facilities");
                   setMapPickTarget("destination");
@@ -575,31 +703,31 @@ export default function Home() {
             </div>
 
             <form className="place-search" onSubmit={searchForPlaces}>
-              <label htmlFor="place-search-query">Search a Taiwan address or place</label>
+              <label htmlFor="place-search-query">{t.searchPlace}</label>
               <div className="place-search-controls">
                 <select
-                  aria-label="套用搜尋結果至"
+                  aria-label={t.searchTargetAria}
                   value={searchTarget}
                   onChange={(event) =>
                     setSearchTarget(event.target.value === "origin" ? "origin" : "destination")
                   }
                 >
-                  <option value="destination">目的地</option>
-                  <option value="origin">起點</option>
+                  <option value="destination">{t.searchDestination}</option>
+                  <option value="origin">{t.searchOrigin}</option>
                 </select>
                 <input
                   id="place-search-query"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="例如：台南安平古堡"
+                  placeholder={t.searchPlaceholder}
                   maxLength={200}
                 />
-                <button type="submit" aria-label="搜尋地點" disabled={searchingPlaces}>
+                <button type="submit" aria-label={t.searchAria} disabled={searchingPlaces}>
                   <Search size={16} />
                 </button>
               </div>
               <small className="place-search-attribution">
-                搜尋文字會傳送至 OpenStreetMap；請勿輸入私人地址。©{" "}
+                {t.searchSending} ©{" "}
                 <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
                   OpenStreetMap
                 </a>
@@ -609,10 +737,10 @@ export default function Home() {
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Nominatim 使用政策
+                  {t.nominatimPolicy}
                 </a>
               </small>
-              {searchingPlaces && <p className="place-search-status">正在搜尋台灣地點…</p>}
+              {searchingPlaces && <p className="place-search-status">{t.searching}</p>}
               {searchError && <p className="place-search-error" role="status">{searchError}</p>}
               {searchResults.length > 0 && (
                 <ul className="place-search-results">
@@ -621,7 +749,7 @@ export default function Home() {
                       <button type="button" onClick={() => selectSearchResult(place)}>
                         <strong>{place.name}</strong>
                         <small>{place.displayName}</small>
-                        <span>設為{searchTarget === "origin" ? "起點" : "目的地"}</span>
+                        <span>{t.setAs}{searchTarget === "origin" ? t.searchOrigin : t.searchDestination}</span>
                       </button>
                     </li>
                   ))}
@@ -630,34 +758,34 @@ export default function Home() {
             </form>
 
             {selectedStops.length + restStops.length < MAX_ROUTE_LOCATIONS - 2 && (
-              <button className="add-stop" onClick={addStop}><Plus size={16} /> Add a stop</button>
+              <button className="add-stop" onClick={addStop}><Plus size={16} /> {t.addStop}</button>
             )}
           </div>
 
           <div className="departure-row">
-            <button><Clock3 size={16} /><span>Leave now</span><ChevronDown size={14} /></button>
+            <button><Clock3 size={16} /><span>{t.leave}</span><ChevronDown size={14} /></button>
           </div>
 
           <div className="route-section">
             <div className="section-title">
-              <h2>Walking route</h2>
-              <span>{route ? `${route.maneuvers.length} steps` : "Ready to plan"}</span>
+              <h2>{t.walkingRoute}</h2>
+              <span>{route ? `${route.maneuvers.length} ${t.steps}` : t.ready}</span>
             </div>
             <p className="route-note">
-              Routes use the pedestrian network. For live turn-by-turn guidance, open the route in Google Maps.
+              {t.routeNote}
             </p>
 
             {route && (
               <>
                 <div className="route-summary">
-                  <div><strong>{formatDistance(route.distanceMeters)}</strong><small>Distance</small></div>
-                  <div><strong>{formatDuration(route.durationSeconds)}</strong><small>Estimated walk</small></div>
+                  <div><strong>{formatDistance(route.distanceMeters)}</strong><small>{t.distance}</small></div>
+                  <div><strong>{formatDuration(route.durationSeconds, language)}</strong><small>{t.estimated}</small></div>
                 </div>
-                <section className="rest-stop-panel" aria-label="AI rest stop recommendations">
+                <section className="rest-stop-panel" aria-label={t.restAria}>
                   <div className="rest-stop-heading">
                     <Sparkles size={15} />
-                    <strong>AI 途中休息點</strong>
-                    <span>步行 30 分鐘以上推薦</span>
+                    <strong>{t.aiRest}</strong>
+                    <span>{t.aiRestHint}</span>
                   </div>
                   {restStops.length > 0 ? (
                     <ul>
@@ -672,12 +800,12 @@ export default function Home() {
                               {stop.openingHours && ` · ${stop.openingHours}`}
                             </small>
                             <p>{stop.reason}</p>
-                            <small>距原路線約 {formatDistance(stop.distanceFromRouteMeters)}</small>
+                            <small>{t.restDistance} {formatDistance(stop.distanceFromRouteMeters)}{t.fromRoute}</small>
                           </div>
                           <button
                             type="button"
                             className="remove-rest-stop"
-                            aria-label={`移除休息點 ${stop.name}`}
+                            aria-label={`${t.removeRest} ${stop.name}`}
                             onClick={() => removeRestStop(stop.id)}
                           >
                             <Trash2 size={15} />
@@ -689,11 +817,11 @@ export default function Home() {
                     <p className="rest-stop-message">{restStopMessage}</p>
                   )}
                   <p className="rest-stop-disclaimer">
-                    涼適點依資料庫資訊；超商座位、空調與營業狀態請現場確認。
+                    {t.restDisclaimer}
                   </p>
                 </section>
                 <div className="route-directions">
-                  <strong>Turn-by-turn directions</strong>
+                  <strong>{t.directions}</strong>
                   <ol>
                     {route.maneuvers.map((maneuver, index) => (
                       <li key={`${index}-${maneuver.instruction}`}>
@@ -715,7 +843,7 @@ export default function Home() {
           <div className="route-actions">
             <button className="route-calculate-button" onClick={calculateRoute} disabled={routing}>
               <Navigation size={17} />
-              {routing ? routingStatus : route ? "Recalculate route" : "Find walking route"}
+              {routing ? routingStatus : route ? t.recalculate : t.findRoute}
             </button>
             {route && (
               <a
@@ -724,7 +852,7 @@ export default function Home() {
                 target="_blank"
                 rel="noreferrer"
               >
-                <Navigation size={18} fill="currentColor" /> Start navigation in Google Maps
+                <Navigation size={18} fill="currentColor" /> {t.googleNav}
               </a>
             )}
           </div>
@@ -741,13 +869,14 @@ export default function Home() {
           onCancelMapPick={() => setMapPickTarget(null)}
           mapView={mapView}
           onMapViewChange={setMapView}
+          language={language}
         />
       </section>
 
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
-        <button type="button" className="active"><House size={20} /><span>Home</span></button>
-        <button type="button"><MapPin size={20} /><span>Map</span></button>
-        <button type="button"><CircleUserRound size={20} /><span>Profile</span></button>
+      <nav className="mobile-bottom-nav" aria-label={t.mobileNavAria}>
+        <button type="button" className="active"><House size={20} /><span>{t.home}</span></button>
+        <button type="button"><MapPin size={20} /><span>{t.map}</span></button>
+        <button type="button"><CircleUserRound size={20} /><span>{t.profile}</span></button>
       </nav>
     </main>
   );
