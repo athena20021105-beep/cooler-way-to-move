@@ -59,6 +59,8 @@ type FacilityLayers = {
   publicToilets: boolean;
 };
 
+type RouteStopOnMap = RouteLocation & { waterDispenser?: boolean };
+
 const SHADEMAP_REFERENCE_URL =
   "https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m";
 
@@ -79,7 +81,7 @@ const EMPTY_ROUTE: GeoJSON.FeatureCollection<GeoJSON.LineString> = {
 
 const EMPTY_ROUTE_STOPS: GeoJSON.FeatureCollection<
   GeoJSON.Point,
-  { id: string; name: string; index: number }
+  { id: string; name: string; index: number; waterDispenser: boolean }
 > = {
   type: "FeatureCollection",
   features: [],
@@ -335,8 +337,11 @@ function toRouteFeatureCollection(
 }
 
 function toRouteStopFeatureCollection(
-  stops: RouteLocation[],
-): GeoJSON.FeatureCollection<GeoJSON.Point, { id: string; name: string; index: number }> {
+  stops: RouteStopOnMap[],
+): GeoJSON.FeatureCollection<
+  GeoJSON.Point,
+  { id: string; name: string; index: number; waterDispenser: boolean }
+> {
   return {
     type: "FeatureCollection",
     features: stops.map((stop, index) => ({
@@ -345,7 +350,12 @@ function toRouteStopFeatureCollection(
         type: "Point",
         coordinates: [stop.longitude, stop.latitude],
       },
-      properties: { id: stop.id, name: stop.name, index: index + 1 },
+      properties: {
+        id: stop.id,
+        name: stop.name,
+        index: index + 1,
+        waterDispenser: stop.waterDispenser ?? false,
+      },
     })),
   };
 }
@@ -380,7 +390,7 @@ type GeolocationStatus = "ready" | "tracking" | "background" | "unavailable";
 
 type MapViewProps = {
   routeCoordinates: RouteCoordinate[] | null;
-  routeStops: RouteLocation[];
+  routeStops: RouteStopOnMap[];
   origin: RouteLocation | undefined;
   destination: RouteLocation | undefined;
   focusedLocation: RouteLocation | null;
@@ -394,7 +404,6 @@ type MapViewProps = {
   onCancelMapPick: () => void;
   mapView: MapViewMode;
   onMapViewChange: (view: MapViewMode) => void;
-  onShadowDateTimeChange: (date: string, time: string) => void;
 };
 
 export default function MapView({
@@ -409,7 +418,6 @@ export default function MapView({
   onCancelMapPick,
   mapView,
   onMapViewChange,
-  onShadowDateTimeChange,
 }: MapViewProps) {
   const mapText = language === "zh"
     ? {
@@ -421,37 +429,24 @@ export default function MapView({
       chooseSource: "選擇地圖來源",
       partialData: "部分地點資料載入失敗",
       loadingData: "正在載入地點資料…",
-      shadeDemo: "依建物與樹木推算陰影",
-      nonLive: "估算結果",
-      shadeSource: "參考 ShadeMap 原始視角",
-      choosePeriod: "選擇陰影日期與時間",
-      date: "日期",
-      time: "時間",
-      shadowLoading: "正在載入畫面範圍內的建物與樹木…",
-      shadowReady: (buildings: number, trees: number, estimated: number) =>
-        `${buildings} 棟建物 · ${trees} 棵樹 · ${estimated} 個高度為估值`,
       shadowEmpty: "此範圍沒有可用的建物或樹木資料。",
       shadowZoom: "請放大至街區層級以載入陰影資料。",
       shadowUnavailable: "陰影資料暫時無法取得，請稍後重試。",
-      shadowApproximation: "以 OpenStreetMap 標記估算；高度缺漏會採預設值。樹冠、地形及遮蔽物細節可能不完整。",
-      sunBelowHorizon: "所選時間太陽在地平線下，沒有日照陰影。",
       locationStatus: {
         ready: "點擊右上角定位按鈕，開始 GPS 即時追蹤。",
         tracking: "GPS 即時定位中；位置會隨移動更新。",
         background: "GPS 仍在更新位置；點擊定位按鈕可重新置中。",
         unavailable: "GPS 無法使用；請檢查裝置支援、位置權限與安全連線。",
       },
-      shadeAttribution: "建物／樹木資料 © OpenStreetMap contributors",
-      moreShade: "建物陰影",
-      partialShade: "樹木陰影",
       coolingPoints: "涼適點",
       toilets: "公廁",
-      water: "飲水機",
+      water: "飲水機／補水點",
       shadow: "建物與樹木陰影",
       layers: "地圖圖層",
       closeLayers: "關閉圖層選單",
       mapLayers: "圖層",
       mapData: "涼適點／公廁：本機資料集；步行路線：Valhalla / OpenStreetMap",
+      sunBelowHorizon: "目前太陽在地平線下，沒有日照陰影。",
     }
     : {
       pickOrigin: "Click the map to choose the origin",
@@ -462,44 +457,30 @@ export default function MapView({
       chooseSource: "Choose map source",
       partialData: "Some location data failed to load",
       loadingData: "Loading location data…",
-      shadeDemo: "Building & tree shadow estimate",
-      nonLive: "Estimated",
-      shadeSource: "View original ShadeMap",
-      choosePeriod: "Choose shadow date and time",
-      date: "Date",
-      time: "Time",
-      shadowLoading: "Loading buildings and trees in this map view…",
-      shadowReady: (buildings: number, trees: number, estimated: number) =>
-        `${buildings} buildings · ${trees} trees · ${estimated} estimated heights`,
       shadowEmpty: "No building or tree data found in this area.",
       shadowZoom: "Zoom in to street level to load shadow data.",
       shadowUnavailable: "Shadow data is temporarily unavailable. Try again later.",
-      shadowApproximation: "Estimated from OpenStreetMap tags. Missing heights use defaults; canopy, terrain, and other obstructions may be incomplete.",
-      sunBelowHorizon: "The sun is below the horizon at the selected time.",
       locationStatus: {
         ready: "Select the location button at the top right to start live GPS tracking.",
         tracking: "Live GPS tracking is on; your position updates as you move.",
         background: "GPS still updates your position; select the location button to recenter.",
         unavailable: "GPS is unavailable. Check device support, location permission, and secure connection.",
       },
-      shadeAttribution: "Building / tree data © OpenStreetMap contributors",
-      moreShade: "Building shadows",
-      partialShade: "Tree shadows",
       coolingPoints: "Cooling places",
       toilets: "Public toilets",
-      water: "Water stations",
+      water: "Water refill points",
       shadow: "Building & tree shadows",
       layers: "Map layers",
       closeLayers: "Close layer menu",
       mapLayers: "Layers",
       mapData: "Cooling places / toilets: local datasets; walking routes: Valhalla / OpenStreetMap",
+      sunBelowHorizon: "There is no direct sunlight at the current time.",
     };
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const mapPickTargetRef = useRef(mapPickTarget);
   const languageRef = useRef(language);
   const onMapLocationPickRef = useRef(onMapLocationPick);
-  const onShadowDateTimeChangeRef = useRef(onShadowDateTimeChange);
   const [facilities, setFacilities] = useState<CoolingFacility[]>([]);
   const [publicToilets, setPublicToilets] = useState<PublicToilet[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -526,31 +507,25 @@ export default function MapView({
   useEffect(() => {
     mapPickTargetRef.current = mapPickTarget;
     onMapLocationPickRef.current = onMapLocationPick;
-    onShadowDateTimeChangeRef.current = onShadowDateTimeChange;
     if (mapRef.current) {
       mapRef.current.getCanvas().style.cursor = mapPickTarget ? "crosshair" : "";
     }
-  }, [mapPickTarget, onMapLocationPick, onShadowDateTimeChange]);
+  }, [mapPickTarget, onMapLocationPick]);
 
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
+    const updateCurrentTime = () => {
       const current = getTaiwanDateTime(new Date());
       setShadowDate(current.date);
       setShadowTime(current.time);
-      onShadowDateTimeChangeRef.current(current.date, current.time);
-    });
-    return () => window.cancelAnimationFrame(frame);
+    };
+    updateCurrentTime();
+    const interval = window.setInterval(updateCurrentTime, 60_000);
+    return () => window.clearInterval(interval);
   }, []);
-
-  const updateShadowDateTime = (date: string, time: string) => {
-    setShadowDate(date);
-    setShadowTime(time);
-    onShadowDateTimeChange(date, time);
-  };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -744,7 +719,12 @@ export default function MapView({
         source: "cooling-facilities",
         paint: {
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 5, 14, 8],
-          "circle-color": "#2d72db",
+          "circle-color": [
+            "case",
+            ["==", ["get", "waterDispenser"], true],
+            "#168f84",
+            "#2d72db",
+          ],
           "circle-stroke-color": "#ffffff",
           "circle-stroke-width": 2,
         },
@@ -766,7 +746,12 @@ export default function MapView({
         source: "route-rest-stops",
         paint: {
           "circle-radius": 11,
-          "circle-color": "#1687a4",
+          "circle-color": [
+            "case",
+            ["==", ["get", "waterDispenser"], true],
+            "#128f84",
+            "#1687a4",
+          ],
           "circle-stroke-color": "#ffffff",
           "circle-stroke-width": 3,
         },
@@ -977,13 +962,6 @@ export default function MapView({
   const toggleLayer = (key: keyof FacilityLayers) => {
     setLayers((current) => ({ ...current, [key]: !current[key] }));
   };
-  const buildingCount = shadowObstacles.filter(
-    (obstacle) => obstacle.properties.kind === "building",
-  ).length;
-  const treeCount = shadowObstacles.length - buildingCount;
-  const estimatedHeightCount = shadowObstacles.filter(
-    (obstacle) => obstacle.properties.heightEstimated,
-  ).length;
   const selectedDate = new Date(`${shadowDate}T${shadowTime}:00+08:00`);
   const selectedSolarPosition = !Number.isNaN(selectedDate.getTime())
     ? getSolarPosition(selectedDate, mapCenter.latitude, mapCenter.longitude)
@@ -1062,65 +1040,21 @@ export default function MapView({
             </div>
           </div>
 
-          {shadowsVisible && (
-            <div className="shade-demo-panel">
-              <div className="shade-demo-heading">
-                <Umbrella size={15} />
-                <strong>{mapText.shadeDemo}</strong>
-                <span>{mapText.nonLive}</span>
-              </div>
-              <div className="shade-datetime-controls" role="group" aria-label={mapText.choosePeriod}>
-                <label>
-                  <span>{mapText.date}</span>
-                  <input
-                    type="date"
-                    value={shadowDate}
-                    onChange={(event) => updateShadowDateTime(event.target.value, shadowTime)}
-                    aria-label={mapText.date}
-                  />
-                </label>
-                <label>
-                  <span>{mapText.time}</span>
-                  <input
-                    type="time"
-                    value={shadowTime}
-                    onChange={(event) => updateShadowDateTime(shadowDate, event.target.value)}
-                    aria-label={mapText.time}
-                  />
-                </label>
-              </div>
-              <p className={`shadow-data-status${shadowStatus === "unavailable" ? " error" : ""}`} role="status">
-                {shadowStatus === "loading" && mapText.shadowLoading}
-                {shadowStatus === "ready"
-                  && mapText.shadowReady(buildingCount, treeCount, estimatedHeightCount)}
-                {shadowStatus === "empty" && mapText.shadowEmpty}
-                {shadowStatus === "zoom" && mapText.shadowZoom}
-                {shadowStatus === "unavailable" && mapText.shadowUnavailable}
-              </p>
-              {selectedTimeHasNoSun && (
-                <p className="shadow-data-status">{mapText.sunBelowHorizon}</p>
-              )}
-              <p className="shadow-data-disclaimer">{mapText.shadowApproximation}</p>
-              <a
-                className="shade-source-link"
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noreferrer"
-              >
-                {mapText.shadeAttribution}
-              </a>
-              <div className="shade-legend">
-                <span><i className="shade-swatch shade-high" />{mapText.moreShade}</span>
-                <span><i className="shade-swatch shade-partial" />{mapText.partialShade}</span>
-              </div>
-            </div>
-          )}
-
-          {(dataError || toiletDataError || tileError) && (
-            <div className="map-error" role="status">
+          {(dataError || toiletDataError || tileError
+            || shadowStatus === "empty" || shadowStatus === "zoom"
+            || shadowStatus === "unavailable" || selectedTimeHasNoSun) && (
+            <div
+              className={`map-error${!dataError && !toiletDataError && !tileError
+                && shadowStatus !== "unavailable" ? " map-error-info" : ""}`}
+              role="status"
+            >
               {dataError && <p>無法載入涼適點：{dataError}</p>}
               {toiletDataError && <p>無法載入公廁資料：{toiletDataError}</p>}
               {tileError && <p>載入 OSM 地圖時發生錯誤，請檢查網路連線。</p>}
+              {shadowStatus === "empty" && <p>{mapText.shadowEmpty}</p>}
+              {shadowStatus === "zoom" && <p>{mapText.shadowZoom}</p>}
+              {shadowStatus === "unavailable" && <p>{mapText.shadowUnavailable}</p>}
+              {selectedTimeHasNoSun && <p>{mapText.sunBelowHorizon}</p>}
             </div>
           )}
 

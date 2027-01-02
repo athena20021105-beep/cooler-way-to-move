@@ -20,13 +20,17 @@ import {
   Trash2,
 } from "lucide-react";
 import MapView, { type MapViewMode } from "@/components/MapView";
-import { isWeatherForecast, type WeatherForecast } from "@/lib/weather";
+import {
+  isWeatherForecast,
+  type WeatherForecast,
+} from "@/lib/weather";
 import {
   getClosestRoutePosition,
   getRouteApiError,
   isRestStopRecommendationResult,
   isWalkingRouteResult,
   type RestStopRecommendation,
+  type RestStopRecommendationContext,
   type RouteCoordinate,
   type RouteLocation,
   type WalkingRouteResult,
@@ -37,6 +41,12 @@ const MAX_AI_REST_STOPS = 2;
 const MAX_ROUTE_LOCATIONS = 5;
 const MAX_REST_STOP_ROUTE_DISTANCE_METERS = 200_000;
 const MAX_REST_STOP_ROUTE_DURATION_SECONDS = 24 * 60 * 60;
+const DEMO_WALKER_STATUS: RestStopRecommendationContext["demoWalker"] = {
+  source: "demo",
+  exertionLevel: "moderate",
+  minutesSinceLastDrink: 45,
+  waterIntakeMl: 350,
+};
 
 type MapPickTarget = "origin" | "destination";
 type PlaceSearchResult = RouteLocation & { displayName: string };
@@ -75,9 +85,14 @@ const translations = {
     weatherUnavailable: "Weather forecast is currently unavailable.",
     weatherEmpty: "No forecast periods are available.",
     weatherDemo: "Simulated data · not live",
+    weatherCurrentSource: "Current",
+    weatherForecastSource: "Forecast · CWA",
+    feelsLike: "Feels like",
+    humidity: "Humidity",
+    wind: "Wind",
     cityName: "Tainan City", rainChance: "Rain", low: "Low", high: "High",
-    routePreferences: "Route preferences", cooler: "More shade", shade: "Up to 15% extra distance",
-    fastest: "Fastest", short: "Short route", starting: "Starting point", destination: "Destination",
+    routePreferences: "Route preferences", cooler: "Cooler route", shade: "Up to 15% extra distance",
+    recommended: "Recommended", fastest: "Fastest route", short: "Shortest time", starting: "Starting point", destination: "Destination",
     stop: "Stop", addStop: "Add a stop", leave: "Leave now",
     walkingRoute: "Walking route", ready: "Ready to plan", routeNote: "Routes use the pedestrian network. Google Maps may recalculate the route, so the shade preference may not be retained.",
     distance: "Distance", estimated: "Estimated walk", directions: "Turn-by-turn directions",
@@ -86,8 +101,33 @@ const translations = {
     searchPlaceholder: "e.g. Anping Fort, Tainan", searchAria: "Search places", setAs: "Set as",
     searchSending: "Search text is sent to OpenStreetMap; do not enter private addresses.",
     nominatimPolicy: "Nominatim usage policy", searching: "Searching Taiwan places…",
-    aiRest: "AI rest stops", aiRestHint: "Recommended for walks of 20 minutes or more",
-    restDistance: "About", fromRoute: "from the original route", restDisclaimer: "Cooling places are based on database information; verify seating, air conditioning and opening status onsite.",
+    aiRest: "AI rest & hydration advice", aiRestHint: "Recommended for walks of 20 minutes or more",
+    demoDataLabel: "Demo profile · simulated, not saved",
+    demoWalkerStatus: (minutes: number, waterIntake: number) =>
+      `Moderate walk · last drank water ${minutes} min ago · ${waterIntake} mL during this walk.`,
+    weatherContext: (
+      description: string,
+      temperature: number | null,
+      feelsLike: number | null,
+      humidity: number | null,
+      wind: number | null,
+      high: number | null,
+      rain: number | null,
+    ) =>
+      `Current: ${description}${temperature === null ? "" : ` · ${temperature}°C`}${feelsLike === null ? "" : ` · feels like ${feelsLike}°C`}${humidity === null ? "" : ` · humidity ${humidity}%`}${wind === null ? "" : ` · wind ${wind} km/h`}${high === null ? "" : ` · forecast high ${high}°C`}${rain === null ? "" : ` · rain chance ${rain}%`}`,
+    refillPoint: "Verified water refill",
+    buyWater: "Purchase water here; refill not confirmed",
+    waterRefillFound: "A verified refill point is highlighted on the route map.",
+    waterRefillSuggested: "A verified refill point was found; add it to include it on the route.",
+    waterRefillMissing: "No verified refill point is listed along this route. Nearby stores are purchase options only.",
+    suggestedStops: "AI suggestions · choose what to add",
+    suggestionsReady: (count: number) => `${count} suggestions found. None have been added to the route.`,
+    selectedRouteStops: "Added to this route",
+    addToRoute: "Add to route",
+    addedToRoute: "Added",
+    stopAdded: "Stop added to the route and map.",
+    toilet: "Public toilet",
+    restDistance: "About", fromRoute: "from the original route", restDisclaimer: "Facility and restroom data comes from local datasets; verify availability, seating, air conditioning and opening status onsite.",
     removeRest: "Remove rest stop", mapOrigin: "Choose origin on the map", mapDestination: "Choose destination on the map",
     home: "Home", map: "Map", profile: "Profile", steps: "steps", min: "min",
     mainNavAria: "Main navigation", profileAria: "Open profile", tripSettingsAria: "Trip settings",
@@ -98,10 +138,10 @@ const translations = {
     noPlaces: "No matching Taiwan place found. Try another keyword.",
     searchFailed: "An error occurred while searching places.",
     sameLocation: "Choose different origin and destination locations.",
-    calculating: "Calculating walking route…", under20: "Estimated walking time is under 20 minutes, so no rest stops are added.",
+    calculating: "Calculating walking route…", under20: "No resource suggestions are shown for walks under 20 minutes.",
     routeTooLarge: "AI rest stops support routes up to 200 km or 24 hours. The basic route is retained.",
     stopLimit: "The route has reached its stop limit, so no more AI rest stops can be added.",
-    findingRest: "Finding cooling places along the route…", noRest: "No suitable cooling place was found nearby. The original route is retained.",
+    findingRest: "Finding useful stops along the route…", noRest: "No suitable resource was found nearby. The original route is retained.",
     addingRest: "Adding rest stops and recalculating route…",
     restAdded: "rest stop(s) added along the route", restUnavailable: "AI rest-stop recommendations are temporarily unavailable. The basic route is still usable.",
     routeErrorPrefix: "The basic route was calculated, but AI rest stops could not be completed:",
@@ -122,9 +162,14 @@ const translations = {
     weatherUnavailable: "目前無法取得天氣預報。",
     weatherEmpty: "目前沒有可顯示的預報時段。",
     weatherDemo: "模擬資料 · 非即時",
+    weatherCurrentSource: "即時天氣",
+    weatherForecastSource: "天氣預報 · 氣象署",
+    feelsLike: "體感",
+    humidity: "濕度",
+    wind: "風速",
     cityName: "臺南市", rainChance: "降雨機率", low: "低溫", high: "高溫",
-    routePreferences: "路線偏好", cooler: "較多遮蔭", shade: "最多多走 15%",
-    fastest: "最快路線", short: "最短路線", starting: "起點", destination: "目的地",
+    routePreferences: "路線偏好", cooler: "涼適路線", shade: "最多多走 15%",
+    recommended: "推薦", fastest: "最快路線", short: "最短時間", starting: "起點", destination: "目的地",
     stop: "停留點", addStop: "新增停留點", leave: "現在出發",
     walkingRoute: "步行路線", ready: "準備規劃", routeNote: "路線使用步行交通網路；Google Maps 可能會重新規劃，因此不一定保留遮蔭偏好。",
     distance: "距離", estimated: "預估步行時間", directions: "逐步導航",
@@ -133,8 +178,33 @@ const translations = {
     searchPlaceholder: "例如：台南安平古堡", searchAria: "搜尋地點", setAs: "設為",
     searchSending: "搜尋文字會傳送至 OpenStreetMap；請勿輸入私人地址。",
     nominatimPolicy: "Nominatim 使用政策", searching: "正在搜尋台灣地點…",
-    aiRest: "AI 途中休息點", aiRestHint: "步行 20 分鐘以上推薦",
-    restDistance: "距原路線約", fromRoute: "", restDisclaimer: "涼適點依資料庫資訊；超商座位、空調與營業狀態請現場確認。",
+    aiRest: "AI 休息與補水建議", aiRestHint: "步行 20 分鐘以上推薦",
+    demoDataLabel: "示範使用者 · 模擬資料、不會儲存",
+    demoWalkerStatus: (minutes: number, waterIntake: number) =>
+      `中等步行強度 · ${minutes} 分鐘前喝水 · 本次步行已喝 ${waterIntake} 毫升`,
+    weatherContext: (
+      description: string,
+      temperature: number | null,
+      feelsLike: number | null,
+      humidity: number | null,
+      wind: number | null,
+      high: number | null,
+      rain: number | null,
+    ) =>
+      `目前天氣：${description}${temperature === null ? "" : ` · ${temperature}°C`}${feelsLike === null ? "" : ` · 體感 ${feelsLike}°C`}${humidity === null ? "" : ` · 濕度 ${humidity}%`}${wind === null ? "" : ` · 風速 ${wind} 公里/小時`}${high === null ? "" : ` · 預報高溫 ${high}°C`}${rain === null ? "" : ` · 降雨機率 ${rain}%`}`,
+    refillPoint: "已確認飲水機，可補水",
+    buyWater: "可購買飲水；未確認可裝水",
+    waterRefillFound: "路線地圖已標示已確認的補水點。",
+    waterRefillSuggested: "找到已確認補水點；加入後才會納入路線。",
+    waterRefillMissing: "此路線附近沒有已確認的飲水機；沿線便利商店僅作購買飲水選項。",
+    suggestedStops: "AI 建議 · 選擇要加入的地點",
+    suggestionsReady: (count: number) => `找到 ${count} 個建議地點；尚未加入路線。`,
+    selectedRouteStops: "已加入路線",
+    addToRoute: "加入路線",
+    addedToRoute: "已加入",
+    stopAdded: "停靠點已加入路線與地圖。",
+    toilet: "公廁",
+    restDistance: "距原路線約", fromRoute: "", restDisclaimer: "設施與公廁資訊來自本機資料集；可用狀態、座位、空調與營業狀況請現場確認。",
     removeRest: "移除休息點", mapOrigin: "在地圖選擇起點", mapDestination: "在地圖選擇目的地",
     home: "首頁", map: "地圖", profile: "個人資料", steps: "步驟", min: "分鐘",
     mainNavAria: "主要導覽", profileAria: "個人資料", tripSettingsAria: "行程設定",
@@ -145,10 +215,10 @@ const translations = {
     noPlaces: "找不到符合的台灣地點，請換個關鍵字再試。",
     searchFailed: "搜尋地點時發生錯誤。",
     sameLocation: "請選擇不同的起點和目的地。",
-    calculating: "正在計算步行路線…", under20: "預估步行未達 20 分鐘，暫不自動安排休息點。",
+    calculating: "正在計算步行路線…", under20: "步行未達 20 分鐘時，不顯示資源建議。",
     routeTooLarge: "AI 休息點目前僅支援 200 公里或 24 小時內的路線，已保留基本路線。",
     stopLimit: "目前路線已達停留點上限，無法再加入 AI 休息點。",
-    findingRest: "正在尋找沿線涼適點…", noRest: "沿線附近沒有合適的涼適點資料，已保留原路線。",
+    findingRest: "正在尋找沿線補給與休息資源…", noRest: "附近找不到合適的資源，已保留原路線。",
     addingRest: "正在加入休息點並重新規劃路線…",
     restAdded: "個沿線休息點", restUnavailable: "AI 休息點推薦暫時無法使用，基本路線仍可使用。",
     routeErrorPrefix: "基本路線已計算，但無法完成 AI 休息點推薦：",
@@ -198,8 +268,57 @@ function getLocalizedWeatherDescription(description: string, language: Language)
     "短暫陣雨": "Brief showers",
     "午後短暫雷陣雨": "Afternoon thunderstorms",
     "多雲午後短暫雷陣雨": "Cloudy with afternoon thunderstorms",
+    "有霧": "Fog",
+    "毛毛雨": "Drizzle",
+    "凍雨": "Freezing rain",
+    "大雨": "Heavy rain",
+    "降雪": "Snowfall",
+    "陣雪": "Snow showers",
+    "雷雨": "Thunderstorm",
+    "雷雨伴隨冰雹": "Thunderstorm with hail",
+    "天氣狀況不明": "Unknown conditions",
   };
   return translations[description] ?? description;
+}
+
+function getWeatherTimestamp(value: string): number {
+  const normalized = value.includes("T") || value.endsWith("Z")
+    ? value
+    : `${value.replace(" ", "T")}+08:00`;
+  return new Date(normalized).getTime();
+}
+
+function getCurrentWeatherContext(
+  forecast: WeatherForecast | null,
+): RestStopRecommendationContext["currentWeather"] {
+  if (!forecast) return null;
+
+  const now = Date.now();
+  const currentPeriod = forecast.periods.find((period) => {
+    const start = getWeatherTimestamp(period.startTime);
+    const end = getWeatherTimestamp(period.endTime);
+    return Number.isFinite(start) && Number.isFinite(end) && start <= now && now < end;
+  });
+  const period = currentPeriod
+    ?? forecast.periods.find((candidate) => getWeatherTimestamp(candidate.startTime) > now)
+    ?? forecast.periods[0];
+  if (!period) return null;
+
+  return {
+    source: forecast.current?.source ?? forecast.source,
+    description: forecast.current?.description ?? period.description,
+    observedAt: forecast.current?.observedAt ?? null,
+    currentTemperatureC: forecast.current?.temperature ?? null,
+    apparentTemperatureC: forecast.current?.apparentTemperature ?? null,
+    relativeHumidityPercent: forecast.current?.relativeHumidity ?? null,
+    precipitationMm: forecast.current?.precipitationMm ?? null,
+    windSpeedKph: forecast.current?.windSpeedKph ?? null,
+    startTime: period.startTime,
+    endTime: period.endTime,
+    minTemperature: period.minTemperature,
+    maxTemperature: period.maxTemperature,
+    precipitationProbability: period.precipitationProbability,
+  };
 }
 
 function formatForecastTime(value: string, language: Language): string {
@@ -370,6 +489,7 @@ async function requestRestStopRecommendations(
   locations: RouteLocation[],
   maxStops: number,
   excludedStopIds: string[],
+  context: RestStopRecommendationContext,
 ): Promise<RestStopRecommendation[]> {
   const response = await fetch("/api/rest-stops", {
     method: "POST",
@@ -381,6 +501,7 @@ async function requestRestStopRecommendations(
       locations,
       maxStops,
       excludedStopIds,
+      context,
     }),
   });
   const payload: unknown = await response.json();
@@ -428,7 +549,6 @@ export default function Home() {
   );
   const [mapView, setMapView] = useState<MapViewMode>("facilities");
   const [routePreference, setRoutePreference] = useState<RoutePreference>("shade");
-  const [shadeDateTime, setShadeDateTime] = useState<{ date: string; time: string } | null>(null);
   const [originId, setOriginId] = useState("tainan-station");
   const [destinationId, setDestinationId] = useState("hayashi-department-store");
   const [stops, setStops] = useState(["Chihkan Tower"]);
@@ -450,9 +570,10 @@ export default function Home() {
   const [routePreferenceMessage, setRoutePreferenceMessage] = useState("");
   const t = translations[language];
   const [weatherForecast, setWeatherForecast] = useState<WeatherForecast | null>(null);
+  const currentWeatherContext = getCurrentWeatherContext(weatherForecast);
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [weatherError, setWeatherError] = useState("");
-  const [weatherDemo, setWeatherDemo] = useState(false);
+  const [restStopSuggestions, setRestStopSuggestions] = useState<RestStopRecommendation[]>([]);
 
   useEffect(() => {
     document.documentElement.lang = language === "zh" ? "zh-TW" : "en";
@@ -474,7 +595,6 @@ export default function Home() {
         if (!isWeatherForecast(payload)) throw new Error("weather_invalid_response");
         if (!cancelled) {
           setWeatherForecast(payload);
-          setWeatherDemo(payload.source === "demo");
         }
       } catch (error) {
         if (!cancelled) {
@@ -515,13 +635,13 @@ export default function Home() {
     [...selectedStops, ...restStops],
   );
   const waypoints = origin && destination ? [origin, ...orderedStops, destination] : [];
-  const baseWaypoints = origin && destination ? [origin, ...selectedStops, destination] : [];
 
   const clearRoute = () => {
     setRoute(null);
     setRouteError("");
     setRoutePreferenceMessage("");
     setRestStops([]);
+    setRestStopSuggestions([]);
     setExcludedRestStopIds([]);
     setRestStopMessage("");
   };
@@ -623,21 +743,16 @@ export default function Home() {
     setRouting(true);
     setRoutingStatus(t.calculating);
     setRoute(null);
-    setRestStops([]);
+    setRestStopSuggestions([]);
     setRouteError("");
     setRestStopMessage("");
     setRoutePreferenceMessage("");
     setMapView("facilities");
     let hasCalculatedBaseRoute = false;
     try {
-      const selectedDeparture = shadeDateTime
-        ? new Date(`${shadeDateTime.date}T${shadeDateTime.time}:00+08:00`)
-        : new Date();
-      const departureTime = Number.isNaN(selectedDeparture.getTime())
-        ? new Date().toISOString()
-        : selectedDeparture.toISOString();
+      const departureTime = new Date().toISOString();
       const initialResult = await requestPreferredWalkingRoute(
-        baseWaypoints,
+        waypoints,
         routePreference,
         departureTime,
         t,
@@ -659,8 +774,8 @@ export default function Home() {
         return;
       }
       const maxRestStops = Math.min(
-        MAX_AI_REST_STOPS,
-        MAX_ROUTE_LOCATIONS - baseWaypoints.length,
+        MAX_AI_REST_STOPS - restStops.length,
+        MAX_ROUTE_LOCATIONS - waypoints.length,
       );
       if (maxRestStops === 0) {
         setRestStopMessage(t.stopLimit);
@@ -670,33 +785,22 @@ export default function Home() {
       setRoutingStatus(t.findingRest);
       const recommendations = await requestRestStopRecommendations(
         initialRoute,
-        baseWaypoints,
+        waypoints,
         maxRestStops,
         excludedRestStopIds,
+        {
+          language,
+          currentWeather: currentWeatherContext,
+          demoWalker: DEMO_WALKER_STATUS,
+        },
       );
       if (recommendations.length === 0) {
         setRestStopMessage(t.noRest);
         return;
       }
 
-      setRoutingStatus(t.addingRest);
-      const finalStops = orderStopsAlongRoute(
-        initialRoute.coordinates,
-        [...selectedStops, ...recommendations],
-      );
-      const finalResult = await requestPreferredWalkingRoute(
-        origin && destination ? [origin, ...finalStops, destination] : baseWaypoints,
-        routePreference,
-        departureTime,
-        t,
-      );
-      const finalRoute = finalResult.route;
-      setRestStops(recommendations);
-      setRoute(finalRoute);
-      setRoutePreferenceMessage(finalResult.message || initialResult.message);
-      setRestStopMessage(language === "zh"
-        ? `AI 已加入 ${recommendations.length} 個沿線休息點。`
-        : `AI added ${recommendations.length} ${t.restAdded}.`);
+      setRestStopSuggestions(recommendations);
+      setRestStopMessage(t.suggestionsReady(recommendations.length));
     } catch (error) {
       const message = error instanceof Error ? error.message : t.routeFailed;
       if (hasCalculatedBaseRoute) {
@@ -713,12 +817,73 @@ export default function Home() {
     }
   };
 
-  const removeRestStop = (id: string) => {
-    setRestStops((current) => current.filter((stop) => stop.id !== id));
-    setExcludedRestStopIds((current) => current.includes(id) ? current : [...current, id]);
-    setRoute(null);
+  const addRecommendedStop = async (stop: RestStopRecommendation) => {
+    if (
+      !origin
+      || !destination
+      || !route
+      || restStops.some((selected) => selected.id === stop.id)
+    ) return;
+    if (selectedStops.length + restStops.length >= MAX_ROUTE_LOCATIONS - 2) {
+      setRestStopMessage(t.stopLimit);
+      return;
+    }
+
+    const nextRestStops = [...restStops, stop];
+    const nextStops = orderStopsAlongRoute(
+      route.coordinates,
+      [...selectedStops, ...nextRestStops],
+    );
+    setRouting(true);
+    setRoutingStatus(t.addingRest);
     setRouteError("");
-    setRestStopMessage(t.restRemoved);
+    try {
+      const result = await requestPreferredWalkingRoute(
+        [origin, ...nextStops, destination],
+        routePreference,
+        new Date().toISOString(),
+        t,
+      );
+      setRestStops(nextRestStops);
+      setRoute(result.route);
+      setRoutePreferenceMessage(result.message);
+      setRestStopMessage(t.stopAdded);
+    } catch (error) {
+      setRouteError(error instanceof Error ? error.message : t.routeFailed);
+    } finally {
+      setRouting(false);
+      setRoutingStatus("");
+    }
+  };
+
+  const removeRestStop = async (id: string) => {
+    if (!origin || !destination) return;
+    const nextRestStops = restStops.filter((stop) => stop.id !== id);
+    const nextStops = orderStopsAlongRoute(
+      route?.coordinates ?? null,
+      [...selectedStops, ...nextRestStops],
+    );
+    setRouting(true);
+    setRoutingStatus(t.calculating);
+    setRouteError("");
+    try {
+      const result = await requestPreferredWalkingRoute(
+        [origin, ...nextStops, destination],
+        routePreference,
+        new Date().toISOString(),
+        t,
+      );
+      setRestStops(nextRestStops);
+      setExcludedRestStopIds((current) => current.includes(id) ? current : [...current, id]);
+      setRoute(result.route);
+      setRoutePreferenceMessage(result.message);
+      setRestStopMessage(t.restRemoved);
+    } catch (error) {
+      setRouteError(error instanceof Error ? error.message : t.routeFailed);
+    } finally {
+      setRouting(false);
+      setRoutingStatus("");
+    }
   };
 
   return (
@@ -768,13 +933,49 @@ export default function Home() {
             <div className="weather-header">
               <span className="weather-location"><MapPin size={13} /> {t.cityName}</span>
               {weatherLoading && <span className="weather-status">{t.weatherLoading}</span>}
-              {weatherDemo && <span className="weather-status">{t.weatherDemo}</span>}
+              {weatherForecast?.source === "demo" && (
+                <span className="weather-status">{t.weatherDemo}</span>
+              )}
+              {weatherForecast?.source === "cwa" && (
+                <span className="weather-status">{t.weatherForecastSource}</span>
+              )}
+              {weatherForecast?.current?.source === "open-meteo" && (
+                <span className="weather-status">
+                  {t.weatherCurrentSource} · {formatForecastTime(weatherForecast.current.observedAt, language)} ·{" "}
+                  <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+                    Open-Meteo
+                  </a>
+                </span>
+              )}
               {weatherError && (
                 <span className="weather-status weather-error" role="status">
                   {t.weatherUnavailable}
                 </span>
               )}
             </div>
+            {weatherForecast?.current && (
+              <div className="weather-current">
+                <span className="weather-current-main">
+                  <CloudSun size={18} />
+                  <strong>
+                    {weatherForecast.current.temperature === null
+                      ? "–"
+                      : `${Math.round(weatherForecast.current.temperature)}°`}
+                  </strong>
+                  <span>
+                    {getLocalizedWeatherDescription(weatherForecast.current.description, language)}
+                  </span>
+                </span>
+                <span className="weather-current-details">
+                  {weatherForecast.current.apparentTemperature !== null
+                    && `${t.feelsLike} ${Math.round(weatherForecast.current.apparentTemperature)}°`}
+                  {weatherForecast.current.relativeHumidity !== null
+                    && ` · ${t.humidity} ${Math.round(weatherForecast.current.relativeHumidity)}%`}
+                  {weatherForecast.current.windSpeedKph !== null
+                    && ` · ${t.wind} ${Math.round(weatherForecast.current.windSpeedKph)} km/h`}
+                </span>
+              </div>
+            )}
             {weatherForecast && (
               <ol className="weather-forecast-list">
                 {weatherForecast.periods.map((period, index) => (
@@ -819,7 +1020,13 @@ export default function Home() {
               }}
             >
               <span className="preset-icon shade"><Sun size={16} /></span>
-              <span><strong>{t.cooler}</strong><small>{t.shade}</small></span>
+              <span className="route-preset-copy">
+                <span className="route-preset-title">
+                  <strong>{t.cooler}</strong>
+                  <small className="route-recommended">{t.recommended}</small>
+                </span>
+                <small>{t.shade}</small>
+              </span>
             </button>
             <button
               className={`route-preset${routePreference === "fastest" ? " active" : ""}`}
@@ -831,7 +1038,10 @@ export default function Home() {
               }}
             >
               <span className="preset-icon fast"><Navigation size={16} /></span>
-              <span><strong>{t.fastest}</strong><small>{t.short}</small></span>
+              <span className="route-preset-copy">
+                <span className="route-preset-title"><strong>{t.fastest}</strong></span>
+                <small>{t.short}</small>
+              </span>
             </button>
           </div>
 
@@ -1040,8 +1250,14 @@ export default function Home() {
             {route && (
               <>
                 <div className="route-summary">
-                  <div><strong>{formatDistance(route.distanceMeters)}</strong><small>{t.distance}</small></div>
-                  <div><strong>{formatDuration(route.durationSeconds, language)}</strong><small>{t.estimated}</small></div>
+                  <div>
+                    <Navigation className="route-metric-icon" size={17} />
+                    <span><strong>{formatDistance(route.distanceMeters)}</strong><small>{t.distance}</small></span>
+                  </div>
+                  <div>
+                    <Clock3 className="route-metric-icon" size={17} />
+                    <span><strong>{formatDuration(route.durationSeconds, language)}</strong><small>{t.estimated}</small></span>
+                  </div>
                 </div>
                 {route.shadeCoverage !== undefined && (
                   <p className="route-note" role="status">
@@ -1057,18 +1273,110 @@ export default function Home() {
                     <strong>{t.aiRest}</strong>
                     <span>{t.aiRestHint}</span>
                   </div>
-                  {restStops.length > 0 ? (
+                  <div className="demo-advice-context">
+                    <span className="demo-data-badge">{t.demoDataLabel}</span>
+                    <p>
+                      {t.demoWalkerStatus(
+                        DEMO_WALKER_STATUS.minutesSinceLastDrink,
+                        DEMO_WALKER_STATUS.waterIntakeMl,
+                      )}
+                    </p>
+                    <p>
+                      {currentWeatherContext
+                        ? t.weatherContext(
+                          getLocalizedWeatherDescription(currentWeatherContext.description, language),
+                        currentWeatherContext.currentTemperatureC,
+                        currentWeatherContext.apparentTemperatureC,
+                        currentWeatherContext.relativeHumidityPercent,
+                        currentWeatherContext.windSpeedKph,
+                          currentWeatherContext.maxTemperature,
+                          currentWeatherContext.precipitationProbability,
+                        )
+                        : t.weatherUnavailable}
+                    </p>
+                    <p>
+                      {restStops.some((stop) => stop.waterDispenser)
+                        ? t.waterRefillFound
+                      : restStopSuggestions.some((stop) => stop.waterDispenser)
+                        ? t.waterRefillSuggested
+                        : t.waterRefillMissing}
+                    </p>
+                  </div>
+                  {restStopSuggestions.length > 0 && (
+                    <>
+                    <strong className="rest-stop-list-heading">{t.suggestedStops}</strong>
+                    <ul className="rest-stop-suggestion-list">
+                      {restStopSuggestions.map((stop) => {
+                        const added = restStops.some((selected) => selected.id === stop.id);
+                        const atStopLimit = selectedStops.length + restStops.length
+                          >= MAX_ROUTE_LOCATIONS - 2;
+                        return (
+                          <li key={stop.id}>
+                            <div className="rest-stop-details">
+                              <strong>{stop.name}</strong>
+                              <small>
+                                {stop.source === "public-toilet" ? t.toilet : stop.facilityType}
+                              </small>
+                              {stop.address && <small>{stop.address}</small>}
+                              <small>
+                                {stop.amenities.length > 0 ? stop.amenities.join(" · ") : "涼適點"}
+                                {stop.openingHours && ` · ${stop.openingHours}`}
+                              </small>
+                              {stop.waterDispenser && (
+                                <span className="water-resource-badge refill">
+                                  <Droplets size={12} /> {t.refillPoint}
+                                </span>
+                              )}
+                              {!stop.waterDispenser && stop.source === "convenience-store" && (
+                                <span className="water-resource-badge purchase">
+                                  <Droplets size={12} /> {t.buyWater}
+                                </span>
+                              )}
+                              <p>{stop.reason}</p>
+                              <small>{t.restDistance} {formatDistance(stop.distanceFromRouteMeters)}{t.fromRoute}</small>
+                            </div>
+                            <button
+                              type="button"
+                              className="add-suggested-stop"
+                              disabled={routing || added || atStopLimit}
+                              aria-label={`${added ? t.addedToRoute : t.addToRoute} ${stop.name}`}
+                              onClick={() => void addRecommendedStop(stop)}
+                            >
+                              <Plus size={14} />
+                              {added ? t.addedToRoute : t.addToRoute}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    </>
+                  )}
+                  {restStops.length > 0 && (
+                    <>
+                    <strong className="rest-stop-list-heading">{t.selectedRouteStops}</strong>
                     <ul>
                       {restStops.map((stop) => (
                         <li key={stop.id}>
                           <div className="rest-stop-details">
                             <strong>{stop.name}</strong>
-                            <small>{stop.facilityType}</small>
+                            <small>
+                              {stop.source === "public-toilet" ? t.toilet : stop.facilityType}
+                            </small>
                             {stop.address && <small>{stop.address}</small>}
                             <small>
                               {stop.amenities.length > 0 ? stop.amenities.join(" · ") : "涼適點"}
                               {stop.openingHours && ` · ${stop.openingHours}`}
                             </small>
+                            {stop.waterDispenser && (
+                              <span className="water-resource-badge refill">
+                                <Droplets size={12} /> {t.refillPoint}
+                              </span>
+                            )}
+                            {!stop.waterDispenser && stop.source === "convenience-store" && (
+                              <span className="water-resource-badge purchase">
+                                <Droplets size={12} /> {t.buyWater}
+                              </span>
+                            )}
                             <p>{stop.reason}</p>
                             <small>{t.restDistance} {formatDistance(stop.distanceFromRouteMeters)}{t.fromRoute}</small>
                           </div>
@@ -1076,16 +1384,17 @@ export default function Home() {
                             type="button"
                             className="remove-rest-stop"
                             aria-label={`${t.removeRest} ${stop.name}`}
-                            onClick={() => removeRestStop(stop.id)}
+                            disabled={routing}
+                            onClick={() => void removeRestStop(stop.id)}
                           >
                             <Trash2 size={15} />
                           </button>
                         </li>
                       ))}
                     </ul>
-                  ) : (
-                    <p className="rest-stop-message">{restStopMessage}</p>
+                    </>
                   )}
+                  {restStopMessage && <p className="rest-stop-message">{restStopMessage}</p>}
                   <p className="rest-stop-disclaimer">
                     {t.restDisclaimer}
                   </p>
@@ -1139,7 +1448,6 @@ export default function Home() {
           onCancelMapPick={() => setMapPickTarget(null)}
           mapView={mapView}
           onMapViewChange={setMapView}
-          onShadowDateTimeChange={(date, time) => setShadeDateTime({ date, time })}
           language={language}
         />
       </section>

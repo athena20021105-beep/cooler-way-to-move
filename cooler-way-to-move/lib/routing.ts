@@ -7,6 +7,31 @@ export type RouteLocation = {
 
 export type RouteCoordinate = [number, number];
 
+export type RestStopRecommendationContext = {
+  language: "en" | "zh";
+  currentWeather: {
+    source: "cwa" | "open-meteo" | "demo";
+    description: string;
+    observedAt: string | null;
+    currentTemperatureC: number | null;
+    apparentTemperatureC: number | null;
+    relativeHumidityPercent: number | null;
+    precipitationMm: number | null;
+    windSpeedKph: number | null;
+    startTime: string;
+    endTime: string;
+    minTemperature: number | null;
+    maxTemperature: number | null;
+    precipitationProbability: number | null;
+  } | null;
+  demoWalker: {
+    source: "demo";
+    exertionLevel: "light" | "moderate" | "high";
+    minutesSinceLastDrink: number;
+    waterIntakeMl: number;
+  };
+};
+
 export type RoutePosition = {
   distanceMeters: number;
   alongRouteMeters: number;
@@ -49,11 +74,12 @@ export function getClosestRoutePosition(
 }
 
 export type RestStopRecommendation = RouteLocation & {
-  source: "cooling-facility" | "convenience-store";
+  source: "cooling-facility" | "convenience-store" | "public-toilet";
   facilityType: string;
   address: string;
   openingHours: string;
   amenities: string[];
+  waterDispenser: boolean;
   reason: string;
   distanceFromRouteMeters: number;
   routePositionPercent: number;
@@ -87,7 +113,11 @@ export function isRestStopRecommendationResult(
     const candidate = stop as Record<string, unknown>;
     return typeof candidate.id === "string"
       && typeof candidate.name === "string"
-      && (candidate.source === "cooling-facility" || candidate.source === "convenience-store")
+      && (
+        candidate.source === "cooling-facility"
+        || candidate.source === "convenience-store"
+        || candidate.source === "public-toilet"
+      )
       && typeof candidate.facilityType === "string"
       && typeof candidate.latitude === "number"
       && Number.isFinite(candidate.latitude)
@@ -101,6 +131,7 @@ export function isRestStopRecommendationResult(
       && typeof candidate.openingHours === "string"
       && Array.isArray(candidate.amenities)
       && candidate.amenities.every((amenity) => typeof amenity === "string")
+      && typeof candidate.waterDispenser === "boolean"
       && typeof candidate.reason === "string"
       && typeof candidate.distanceFromRouteMeters === "number"
       && Number.isFinite(candidate.distanceFromRouteMeters)

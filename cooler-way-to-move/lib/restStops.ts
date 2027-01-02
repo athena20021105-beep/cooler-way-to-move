@@ -12,7 +12,7 @@ const EXCLUDED_LOCATION_RADIUS_METERS = 350;
 const MAX_CANDIDATES = 20;
 
 export type RestStopCandidate = RouteLocation & {
-  source: "cooling-facility" | "convenience-store";
+  source: "cooling-facility" | "convenience-store" | "public-toilet";
   facilityType: string;
   address: string;
   openingHours: string;
@@ -31,6 +31,12 @@ export type RestStopCandidate = RouteLocation & {
 
 type ConvenienceStore = RouteLocation & {
   address: string;
+};
+
+type PublicToilet = RouteLocation & {
+  address: string;
+  grade: string;
+  type: string;
 };
 
 type FacilityRow = {
@@ -134,6 +140,63 @@ function readConvenienceStores(text: string): ConvenienceStore[] {
   });
 }
 
+function readPublicToilets(text: string): PublicToilet[] {
+  const [headerRow, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
+  if (!headerRow) throw new Error("公廁 CSV 沒有標題列。");
+
+  const headers = headerRow.map((header) => header.trim().toLowerCase());
+  const column = (row: string[], name: string) => {
+    const index = headers.indexOf(name);
+    return index === -1 ? "" : row[index]?.trim() ?? "";
+  };
+
+  const toilets = rows.flatMap((row, index) => {
+    const address = column(row, "address");
+    const latitude = Number(column(row, "latitude"));
+    const longitude = Number(column(row, "longitude"));
+    const name = column(row, "name").replace(/[-－\s]*(?:男廁所?|女廁所?|親子廁所|無障礙廁所)$/, "").trim();
+    if (
+      !name
+      || !/(臺南市|台南市)/.test(address)
+      || !Number.isFinite(latitude)
+      || !Number.isFinite(longitude)
+      || latitude < -90
+      || latitude > 90
+      || longitude < -180
+      || longitude > 180
+    ) {
+      return [];
+    }
+
+    return [{
+      id: column(row, "number") || `toilet-${index}`,
+      name,
+      latitude,
+      longitude,
+      address,
+      grade: column(row, "grade"),
+      type: column(row, "type"),
+    }];
+  });
+  const groupedToilets = new Map<string, PublicToilet>();
+  for (const toilet of toilets) {
+    const key = `${toilet.latitude.toFixed(6)},${toilet.longitude.toFixed(6)}`;
+    const existing = groupedToilets.get(key);
+    if (!existing) {
+      groupedToilets.set(key, toilet);
+      continue;
+    }
+
+    const types = new Set([...existing.type.split("、"), toilet.type]);
+    groupedToilets.set(key, {
+      ...existing,
+      grade: existing.grade || toilet.grade,
+      type: [...types].filter(Boolean).join("、"),
+    });
+  }
+  return [...groupedToilets.values()];
+}
+
 function distanceMeters(
   first: RouteCoordinate,
   second: RouteCoordinate,
@@ -164,15 +227,19 @@ export async function getRestStopCandidates(
   coordinates: RouteCoordinate[],
   excludedLocations: RouteLocation[],
   excludedStopIds: string[],
+  prioritizeWater = false,
 ): Promise<RestStopCandidate[]> {
   const facilitiesPath = path.join(process.cwd(), "public", "Preview_Data.csv");
   const convenienceStoresPath = path.join(process.cwd(), "public", "tainan-7-eleven.csv");
-  const [facilityText, convenienceStoreText] = await Promise.all([
+  const publicToiletsPath = path.join(process.cwd(), "public", "fac_p_07.csv");
+  const [facilityText, convenienceStoreText, publicToiletText] = await Promise.all([
     readFile(facilitiesPath, "utf8"),
     readFile(convenienceStoresPath, "utf8"),
+    readFile(publicToiletsPath, "utf8"),
   ]);
   const facilities = readFacilities(facilityText);
   const convenienceStores = readConvenienceStores(convenienceStoreText);
+  const publicToilets = readPublicToilets(publicToiletText);
   const excludedIds = new Set(excludedStopIds);
   const locations: Omit<RestStopCandidate, "distanceFromRouteMeters" | "routePositionPercent" | "alongRouteMeters">[] = [
     ...facilities.map((facility) => ({
@@ -207,6 +274,20 @@ export async function getRestStopCandidates(
       accessible: false,
       amenities: ["便利商店補給", "座位與空調狀況需現場確認"],
     })),
+    ...publicToilets.map((toilet) => ({
+      ...toilet,
+      source: "public-toilet" as const,
+      facilityType: toilet.type || "公廁",
+      openingHours: "",
+      stationType: "公廁",
+      coolingType: "",
+      airConditioning: false,
+      seats: 0,
+      restroom: true,
+      waterDispenser: false,
+      accessible: false,
+      amenities: [toilet.grade, toilet.type].filter(Boolean),
+    })),
   ];
   const routeLengthMeters = coordinates.slice(1).reduce((total, coordinate, index) => {
     const previous = coordinates[index];
@@ -214,7 +295,7 @@ export async function getRestStopCandidates(
   }, 0);
   if (routeLengthMeters === 0) return [];
 
-  return locations.flatMap((location) => {
+  const rankedCandidates = locations.flatMap((location) => {
     if (excludedIds.has(location.id)) return [];
     const point: RouteCoordinate = [location.longitude, location.latitude];
     if (excludedLocations.some((excluded) =>
@@ -252,6 +333,20 @@ export async function getRestStopCandidates(
         + Number(second.waterDispenser) * 50;
       return (first.distanceFromRouteMeters - firstComfortBonus)
         - (second.distanceFromRouteMeters - secondComfortBonus);
-    })
-    .slice(0, MAX_CANDIDATES);
+    });
+  const selectedCandidates = rankedCandidates.slice(0, MAX_CANDIDATES);
+  const waterCandidate = prioritizeWater
+    ? rankedCandidates.find((candidate) => candidate.waterDispenser)
+    : undefined;
+  if (
+    waterCandidate
+    && !selectedCandidates.some((candidate) => candidate.id === waterCandidate.id)
+  ) {
+    return [
+      ...selectedCandidates.slice(0, MAX_CANDIDATES - 1),
+      waterCandidate,
+    ].sort((first, second) => first.alongRouteMeters - second.alongRouteMeters);
+  }
+
+  return selectedCandidates;
 }
