@@ -1,14 +1,12 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState, useSyncExternalStore } from "react";
 import {
   CloudSun,
   ChevronDown,
   CircleUserRound,
   Clock3,
   Droplets,
-  Footprints,
-  Heart,
   House,
   Languages,
   MapPin,
@@ -22,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import MapView, { type MapViewMode } from "@/components/MapView";
+import { isWeatherForecast, type WeatherForecast } from "@/lib/weather";
 import {
   getClosestRoutePosition,
   getRouteApiError,
@@ -42,6 +41,25 @@ const MAX_REST_STOP_ROUTE_DURATION_SECONDS = 24 * 60 * 60;
 type MapPickTarget = "origin" | "destination";
 type PlaceSearchResult = RouteLocation & { displayName: string };
 type Language = "en" | "zh";
+const LANGUAGE_STORAGE_KEY = "cooler-language";
+
+function getStoredLanguage(): Language {
+  if (typeof window === "undefined") return "en";
+  return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "zh" ? "zh" : "en";
+}
+
+function subscribeToLanguage(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  window.addEventListener("cooler-language-change", onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener("cooler-language-change", onChange);
+  };
+}
+
+function getServerLanguage(): Language {
+  return "en";
+}
 
 type LocalizedRouteLocation = RouteLocation & {
   nameZh: string;
@@ -52,7 +70,11 @@ const translations = {
   en: {
     openMenu: "Open menu", plan: "Plan", explore: "Explore", myTrips: "My trips",
     planWalk: "Plan your walk", where: "Where are we going?", tripSettings: "Trip settings",
-    weatherLabel: "Current weather", sunny: "Sunny · feels like 35°C",
+    weatherLabel: "36-hour weather forecast", weatherLoading: "Loading forecast…",
+    weatherUnavailable: "Weather forecast is currently unavailable.",
+    weatherEmpty: "No forecast periods are available.",
+    weatherDemo: "Simulated data · not live",
+    cityName: "Tainan City", rainChance: "Rain", low: "Low", high: "High",
     routePreferences: "Route preferences", cooler: "Cooler route", shade: "More shade",
     fastest: "Fastest", short: "Short route", starting: "Starting point", destination: "Destination",
     stop: "Stop", addStop: "Add a stop", leave: "Leave now",
@@ -91,7 +113,11 @@ const translations = {
   zh: {
     openMenu: "開啟選單", plan: "規劃", explore: "探索", myTrips: "我的行程",
     planWalk: "規劃步行", where: "我們要去哪裡？", tripSettings: "行程設定",
-    weatherLabel: "目前天氣", sunny: "晴天 · 體感 35°C",
+    weatherLabel: "未來 36 小時天氣預報", weatherLoading: "正在載入天氣預報…",
+    weatherUnavailable: "目前無法取得天氣預報。",
+    weatherEmpty: "目前沒有可顯示的預報時段。",
+    weatherDemo: "模擬資料 · 非即時",
+    cityName: "臺南市", rainChance: "降雨機率", low: "低溫", high: "高溫",
     routePreferences: "路線偏好", cooler: "涼適路線", shade: "較多遮蔭",
     fastest: "最快路線", short: "最短路線", starting: "起點", destination: "目的地",
     stop: "停留點", addStop: "新增停留點", leave: "現在出發",
@@ -145,6 +171,43 @@ function formatDistance(distanceMeters: number): string {
 
 function getLocalizedPlaceName(place: LocalizedRouteLocation, language: Language): string {
   return language === "zh" ? place.nameZh : place.nameEn;
+}
+
+function getLocalizedWeatherDescription(description: string, language: Language): string {
+  if (language === "zh") return description;
+
+  const translations: Record<string, string> = {
+    "晴天": "Sunny",
+    "多雲時晴": "Cloudy to sunny",
+    "晴時多雲": "Sunny to cloudy",
+    "多雲": "Cloudy",
+    "多雲時陰": "Cloudy to overcast",
+    "陰時多雲": "Overcast to cloudy",
+    "陰天": "Overcast",
+    "多雲短暫雨": "Cloudy with brief rain",
+    "短暫雨": "Brief rain",
+    "短暫陣雨": "Brief showers",
+    "午後短暫雷陣雨": "Afternoon thunderstorms",
+    "多雲午後短暫雷陣雨": "Cloudy with afternoon thunderstorms",
+  };
+  return translations[description] ?? description;
+}
+
+function formatForecastTime(value: string, language: Language): string {
+  const normalized = value.includes("T") || value.endsWith("Z")
+    ? value
+    : `${value.replace(" ", "T")}+08:00`;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return value;
+
+  return new Intl.DateTimeFormat(language === "zh" ? "zh-TW" : "en-US", {
+    timeZone: "Asia/Taipei",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: language === "en",
+  }).format(date);
 }
 
 function formatDuration(durationSeconds: number, language: Language): string {
@@ -266,7 +329,11 @@ function isPlaceSearchResponse(value: unknown): value is { places: PlaceSearchRe
 }
 
 export default function Home() {
-  const [language, setLanguage] = useState<Language>("en");
+  const language = useSyncExternalStore(
+    subscribeToLanguage,
+    getStoredLanguage,
+    getServerLanguage,
+  );
   const [mapView, setMapView] = useState<MapViewMode>("facilities");
   const [originId, setOriginId] = useState("tainan-station");
   const [destinationId, setDestinationId] = useState("hayashi-department-store");
@@ -287,18 +354,51 @@ export default function Home() {
   const [routingStatus, setRoutingStatus] = useState("");
   const [restStopMessage, setRestStopMessage] = useState("");
   const t = translations[language];
+  const [weatherForecast, setWeatherForecast] = useState<WeatherForecast | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(true);
+  const [weatherError, setWeatherError] = useState("");
+  const [weatherDemo, setWeatherDemo] = useState(false);
 
   useEffect(() => {
-    const savedLanguage = window.localStorage.getItem("cooler-language");
-    if (savedLanguage === "en" || savedLanguage === "zh") {
-      setLanguage(savedLanguage);
-      document.documentElement.lang = savedLanguage === "zh" ? "zh-TW" : "en";
-    }
+    document.documentElement.lang = language === "zh" ? "zh-TW" : "en";
+  }, [language]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadWeatherForecast = async () => {
+      try {
+        const response = await fetch("/api/weather");
+        const payload: unknown = await response.json();
+        if (!response.ok) {
+          const errorCode = typeof payload === "object" && payload !== null
+            ? (payload as Record<string, unknown>).error
+            : null;
+          throw new Error(typeof errorCode === "string" ? errorCode : "weather_unavailable");
+        }
+        if (!isWeatherForecast(payload)) throw new Error("weather_invalid_response");
+        if (!cancelled) {
+          setWeatherForecast(payload);
+          setWeatherDemo(payload.source === "demo");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setWeatherError(error instanceof Error ? error.message : "weather_unavailable");
+        }
+      } finally {
+        if (!cancelled) setWeatherLoading(false);
+      }
+    };
+
+    void loadWeatherForecast();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const changeLanguage = (nextLanguage: Language) => {
-    setLanguage(nextLanguage);
-    window.localStorage.setItem("cooler-language", nextLanguage);
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
+    window.dispatchEvent(new Event("cooler-language-change"));
     document.documentElement.lang = nextLanguage === "zh" ? "zh-TW" : "en";
   };
 
@@ -550,16 +650,47 @@ export default function Home() {
           </div>
 
           <div className="weather-card" aria-label={t.weatherLabel}>
-            <div className="weather-main">
-              <span className="weather-location"><MapPin size={13} /> Tainan</span>
-              <strong><CloudSun size={28} /> 32°C</strong>
-              <small>{t.sunny}</small>
+            <div className="weather-header">
+              <span className="weather-location"><MapPin size={13} /> {t.cityName}</span>
+              {weatherLoading && <span className="weather-status">{t.weatherLoading}</span>}
+              {weatherDemo && <span className="weather-status">{t.weatherDemo}</span>}
+              {weatherError && (
+                <span className="weather-status weather-error" role="status">
+                  {t.weatherUnavailable}
+                </span>
+              )}
             </div>
-            <div className="weather-stats">
-              <span><Droplets size={14} /> 58%</span>
-              <span><Heart size={14} /> 86 bpm</span>
-              <span><Footprints size={14} /> 4,320</span>
-            </div>
+            {weatherForecast && (
+              <ol className="weather-forecast-list">
+                {weatherForecast.periods.map((period, index) => (
+                  <li key={`${period.startTime}-${index}`}>
+                    <span className="weather-period-time">
+                      {formatForecastTime(period.startTime, language)}
+                    </span>
+                    <span className="weather-period-description">
+                      <CloudSun size={16} />
+                      {getLocalizedWeatherDescription(period.description, language)}
+                    </span>
+                    <span className="weather-period-temperatures">
+                      {period.maxTemperature !== null && (
+                        <span>{t.high} {period.maxTemperature}°</span>
+                      )}
+                      {period.minTemperature !== null && (
+                        <span>{t.low} {period.minTemperature}°</span>
+                      )}
+                    </span>
+                    {period.precipitationProbability !== null && (
+                      <span className="weather-period-rain">
+                        <Droplets size={13} /> {t.rainChance} {period.precipitationProbability}%
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {!weatherLoading && !weatherError && !weatherForecast && (
+              <span className="weather-status">{t.weatherEmpty}</span>
+            )}
           </div>
 
           <div className="route-presets" aria-label={t.routePreferences}>

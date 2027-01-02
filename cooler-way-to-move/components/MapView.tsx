@@ -16,9 +16,13 @@ import {
   Umbrella,
   X,
 } from "lucide-react";
-import { DEMO_SHADOWS, type ShadePeriod } from "@/lib/shadeDemo";
 import { parseCsv } from "@/lib/csv";
 import type { RouteCoordinate, RouteLocation } from "@/lib/routing";
+import {
+  createShadowFeatureCollection,
+  getSolarPosition,
+  type ShadowObstacle,
+} from "@/lib/shadows";
 
 type CoolingFacility = {
   id: string;
@@ -55,12 +59,6 @@ type FacilityLayers = {
   publicToilets: boolean;
 };
 
-const SHADE_PERIODS: { id: ShadePeriod; label: string }[] = [
-  { id: "morning", label: "11:15" },
-  { id: "midday", label: "13:00" },
-  { id: "afternoon", label: "16:00" },
-];
-
 const SHADEMAP_REFERENCE_URL =
   "https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m";
 
@@ -94,6 +92,65 @@ const EMPTY_ROUTE_ENDPOINTS: GeoJSON.FeatureCollection<
   type: "FeatureCollection",
   features: [],
 };
+
+const EMPTY_SHADOWS: GeoJSON.FeatureCollection<
+  GeoJSON.Polygon,
+  { kind: "building" | "tree"; heightEstimated: boolean }
+> = {
+  type: "FeatureCollection",
+  features: [],
+};
+
+function getTaiwanDateTime(date: Date): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const values = new Map(parts.map((part) => [part.type, part.value]));
+  return {
+    date: `${values.get("year")}-${values.get("month")}-${values.get("day")}`,
+    time: `${values.get("hour")}:${values.get("minute")}`,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isShadowResponse(value: unknown): value is { features: ShadowObstacle[] } {
+  if (!isRecord(value) || !Array.isArray(value.features)) return false;
+  return value.features.every((feature) => {
+    if (!isRecord(feature) || !isRecord(feature.properties) || !isRecord(feature.geometry)) {
+      return false;
+    }
+    const properties = feature.properties;
+    const coordinates = feature.geometry.coordinates;
+    return feature.geometry.type === "Polygon"
+      && typeof properties.id === "string"
+      && (properties.kind === "building" || properties.kind === "tree")
+      && typeof properties.heightMeters === "number"
+      && Number.isFinite(properties.heightMeters)
+      && typeof properties.heightEstimated === "boolean"
+      && Array.isArray(coordinates)
+      && coordinates.length > 0
+      && coordinates.every((ring) =>
+        Array.isArray(ring)
+        && ring.every((point) =>
+          Array.isArray(point)
+          && point.length === 2
+          && typeof point[0] === "number"
+          && Number.isFinite(point[0])
+          && typeof point[1] === "number"
+          && Number.isFinite(point[1])
+        )
+      );
+  });
+}
 
 function parseFacilities(text: string): CoolingFacility[] {
   const [headerRow, ...rows] = parseCsv(text.replace(/^\uFEFF/, ""));
@@ -357,20 +414,31 @@ export default function MapView({
       pickDestination: "點擊地圖選擇目的地",
       cancel: "取消",
       shadeMap: "ShadeMap 實際陰影",
-      facilities: "站點與示意陰影",
+      facilities: "站點與日照陰影",
       chooseSource: "選擇地圖來源",
       partialData: "部分地點資料載入失敗",
       loadingData: "正在載入地點資料…",
-      shadeDemo: "陰影示意",
-      nonLive: "非即時資料",
+      shadeDemo: "依建物與樹木推算陰影",
+      nonLive: "估算結果",
       shadeSource: "參考 ShadeMap 原始視角",
-      choosePeriod: "選擇陰影時段",
-      moreShade: "較多遮蔭",
-      partialShade: "部分遮蔭",
+      choosePeriod: "選擇陰影日期與時間",
+      date: "日期",
+      time: "時間",
+      shadowLoading: "正在載入畫面範圍內的建物與樹木…",
+      shadowReady: (buildings: number, trees: number, estimated: number) =>
+        `${buildings} 棟建物 · ${trees} 棵樹 · ${estimated} 個高度為估值`,
+      shadowEmpty: "此範圍沒有可用的建物或樹木資料。",
+      shadowZoom: "請放大至街區層級以載入陰影資料。",
+      shadowUnavailable: "陰影資料暫時無法取得，請稍後重試。",
+      shadowApproximation: "以 OpenStreetMap 標記估算；高度缺漏會採預設值。樹冠、地形及遮蔽物細節可能不完整。",
+      sunBelowHorizon: "所選時間太陽在地平線下，沒有日照陰影。",
+      shadeAttribution: "建物／樹木資料 © OpenStreetMap contributors",
+      moreShade: "建物陰影",
+      partialShade: "樹木陰影",
       coolingPoints: "涼適點",
       toilets: "公廁",
       water: "飲水機",
-      shadow: "陰影示意",
+      shadow: "建物與樹木陰影",
       layers: "地圖圖層",
       closeLayers: "關閉圖層選單",
       mapLayers: "圖層",
@@ -381,20 +449,31 @@ export default function MapView({
       pickDestination: "Click the map to choose the destination",
       cancel: "Cancel",
       shadeMap: "ShadeMap live shade",
-      facilities: "Facilities & demo shade",
+      facilities: "Facilities & solar shadows",
       chooseSource: "Choose map source",
       partialData: "Some location data failed to load",
       loadingData: "Loading location data…",
-      shadeDemo: "Shade preview",
-      nonLive: "Demo data",
+      shadeDemo: "Building & tree shadow estimate",
+      nonLive: "Estimated",
       shadeSource: "View original ShadeMap",
-      choosePeriod: "Choose shade period",
-      moreShade: "More shade",
-      partialShade: "Partial shade",
+      choosePeriod: "Choose shadow date and time",
+      date: "Date",
+      time: "Time",
+      shadowLoading: "Loading buildings and trees in this map view…",
+      shadowReady: (buildings: number, trees: number, estimated: number) =>
+        `${buildings} buildings · ${trees} trees · ${estimated} estimated heights`,
+      shadowEmpty: "No building or tree data found in this area.",
+      shadowZoom: "Zoom in to street level to load shadow data.",
+      shadowUnavailable: "Shadow data is temporarily unavailable. Try again later.",
+      shadowApproximation: "Estimated from OpenStreetMap tags. Missing heights use defaults; canopy, terrain, and other obstructions may be incomplete.",
+      sunBelowHorizon: "The sun is below the horizon at the selected time.",
+      shadeAttribution: "Building / tree data © OpenStreetMap contributors",
+      moreShade: "Building shadows",
+      partialShade: "Tree shadows",
       coolingPoints: "Cooling places",
       toilets: "Public toilets",
       water: "Water stations",
-      shadow: "Shade preview",
+      shadow: "Building & tree shadows",
       layers: "Map layers",
       closeLayers: "Close layer menu",
       mapLayers: "Layers",
@@ -409,7 +488,14 @@ export default function MapView({
   const [publicToilets, setPublicToilets] = useState<PublicToilet[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [shadowsVisible, setShadowsVisible] = useState(true);
-  const [shadowPeriod, setShadowPeriod] = useState<ShadePeriod>("morning");
+  const [shadowDate, setShadowDate] = useState("");
+  const [shadowTime, setShadowTime] = useState("");
+  const [mapCenter, setMapCenter] = useState({ latitude: 22.99259, longitude: 120.20507 });
+  const [shadowObstacles, setShadowObstacles] = useState<ShadowObstacle[]>([]);
+  const [shadowStatus, setShadowStatus] = useState<
+    "loading" | "ready" | "empty" | "zoom" | "unavailable"
+  >("loading");
+  const [shadowViewRevision, setShadowViewRevision] = useState(0);
   const [layers, setLayers] = useState<FacilityLayers>({
     cooling: true,
     water: true,
@@ -431,6 +517,80 @@ export default function MapView({
   useEffect(() => {
     languageRef.current = language;
   }, [language]);
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const current = getTaiwanDateTime(new Date());
+      setShadowDate(current.date);
+      setShadowTime(current.time);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapLoaded || !map) return;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+
+    const loadShadowObstacles = async () => {
+      const bounds = map.getBounds();
+      const south = bounds.getSouth();
+      const west = bounds.getWest();
+      const north = bounds.getNorth();
+      const east = bounds.getEast();
+      if (map.getZoom() < 14 || north - south > 0.04 || east - west > 0.04) {
+        controller?.abort();
+        setShadowObstacles([]);
+        setShadowStatus("zoom");
+        return;
+      }
+
+      controller?.abort();
+      controller = new AbortController();
+      setShadowStatus("loading");
+      const query = new URLSearchParams({
+        south: south.toFixed(5),
+        west: west.toFixed(5),
+        north: north.toFixed(5),
+        east: east.toFixed(5),
+      });
+
+      try {
+        const response = await fetch(`/api/shadows?${query}`, {
+          signal: controller.signal,
+        });
+        const payload: unknown = await response.json();
+        if (!response.ok || !isShadowResponse(payload)) {
+          throw new Error("Shadow data request returned an invalid response.");
+        }
+        setShadowObstacles(payload.features);
+        setShadowStatus(payload.features.length > 0 ? "ready" : "empty");
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") return;
+        console.error("Could not load building and tree shadow data:", error);
+        setShadowObstacles([]);
+        setShadowStatus("unavailable");
+      }
+    };
+
+    const scheduleLoad = () => {
+      const center = map.getCenter();
+      setMapCenter({ latitude: center.lat, longitude: center.lng });
+      setShadowViewRevision((revision) => revision + 1);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void loadShadowObstacles(), 450);
+    };
+
+    map.on("moveend", scheduleLoad);
+    void loadShadowObstacles();
+    return () => {
+      if (timer) clearTimeout(timer);
+      controller?.abort();
+      map.off("moveend", scheduleLoad);
+    };
+  }, [mapLoaded]);
 
   useEffect(() => {
     const container = mapContainer.current;
@@ -469,6 +629,8 @@ export default function MapView({
 
     map.on("load", () => {
       if (cancelled) return;
+      const center = map.getCenter();
+      setMapCenter({ latitude: center.lat, longitude: center.lng });
 
       map.addSource("cooling-facilities", {
         type: "geojson",
@@ -490,26 +652,23 @@ export default function MapView({
         type: "geojson",
         data: EMPTY_ROUTE_ENDPOINTS,
       });
-      map.addSource("demo-shadows", {
+      map.addSource("solar-shadows", {
         type: "geojson",
-        data: DEMO_SHADOWS,
+        data: EMPTY_SHADOWS,
       });
       map.addLayer({
-        id: "demo-shadow-fill",
+        id: "solar-shadow-fill",
         type: "fill",
-        source: "demo-shadows",
-        filter: ["==", ["get", "period"], "midday"],
+        source: "solar-shadows",
         paint: {
           "fill-color": [
             "match",
-            ["get", "level"],
-            "high",
-            "#465466",
-            "partial",
-            "#758397",
+            ["get", "kind"],
+            "tree",
+            "#356b4b",
             "#465466",
           ],
-          "fill-opacity": 0.48,
+          "fill-opacity": 0.43,
           "fill-outline-color": "#465466",
         },
       });
@@ -713,11 +872,27 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!mapLoaded || !map || !map.getLayer("demo-shadow-fill")) return;
+    const source = map?.getSource("solar-shadows") as GeoJSONSource | undefined;
+    if (!mapLoaded || !map || !source) return;
 
-    map.setFilter("demo-shadow-fill", ["==", ["get", "period"], shadowPeriod]);
-    map.setLayoutProperty("demo-shadow-fill", "visibility", shadowsVisible ? "visible" : "none");
-  }, [mapLoaded, shadowPeriod, shadowsVisible]);
+    const date = new Date(`${shadowDate}T${shadowTime}:00+08:00`);
+    if (Number.isNaN(date.getTime())) {
+      source.setData(EMPTY_SHADOWS);
+      return;
+    }
+    const center = map.getCenter();
+    const solarPosition = getSolarPosition(date, center.lat, center.lng);
+    const isSunBelowHorizon = solarPosition.elevationDegrees <= 3;
+    const shadows = shadowsVisible && !isSunBelowHorizon
+      ? createShadowFeatureCollection(
+        shadowObstacles,
+        center.lat,
+        solarPosition.azimuthDegrees,
+        solarPosition.elevationDegrees,
+      )
+      : EMPTY_SHADOWS;
+    source.setData(shadows);
+  }, [mapLoaded, shadowDate, shadowObstacles, shadowTime, shadowsVisible, shadowViewRevision]);
 
   useEffect(() => {
     mapRef.current?.resize();
@@ -762,6 +937,19 @@ export default function MapView({
   const toggleLayer = (key: keyof FacilityLayers) => {
     setLayers((current) => ({ ...current, [key]: !current[key] }));
   };
+  const buildingCount = shadowObstacles.filter(
+    (obstacle) => obstacle.properties.kind === "building",
+  ).length;
+  const treeCount = shadowObstacles.length - buildingCount;
+  const estimatedHeightCount = shadowObstacles.filter(
+    (obstacle) => obstacle.properties.heightEstimated,
+  ).length;
+  const selectedDate = new Date(`${shadowDate}T${shadowTime}:00+08:00`);
+  const selectedSolarPosition = !Number.isNaN(selectedDate.getTime())
+    ? getSolarPosition(selectedDate, mapCenter.latitude, mapCenter.longitude)
+    : null;
+  const selectedTimeHasNoSun = selectedSolarPosition !== null
+    && selectedSolarPosition.elevationDegrees <= 3;
 
   return (
     <div className="map-area">
@@ -832,27 +1020,46 @@ export default function MapView({
                 <strong>{mapText.shadeDemo}</strong>
                 <span>{mapText.nonLive}</span>
               </div>
+              <div className="shade-datetime-controls" role="group" aria-label={mapText.choosePeriod}>
+                <label>
+                  <span>{mapText.date}</span>
+                  <input
+                    type="date"
+                    value={shadowDate}
+                    onChange={(event) => setShadowDate(event.target.value)}
+                    aria-label={mapText.date}
+                  />
+                </label>
+                <label>
+                  <span>{mapText.time}</span>
+                  <input
+                    type="time"
+                    value={shadowTime}
+                    onChange={(event) => setShadowTime(event.target.value)}
+                    aria-label={mapText.time}
+                  />
+                </label>
+              </div>
+              <p className={`shadow-data-status${shadowStatus === "unavailable" ? " error" : ""}`} role="status">
+                {shadowStatus === "loading" && mapText.shadowLoading}
+                {shadowStatus === "ready"
+                  && mapText.shadowReady(buildingCount, treeCount, estimatedHeightCount)}
+                {shadowStatus === "empty" && mapText.shadowEmpty}
+                {shadowStatus === "zoom" && mapText.shadowZoom}
+                {shadowStatus === "unavailable" && mapText.shadowUnavailable}
+              </p>
+              {selectedTimeHasNoSun && (
+                <p className="shadow-data-status">{mapText.sunBelowHorizon}</p>
+              )}
+              <p className="shadow-data-disclaimer">{mapText.shadowApproximation}</p>
               <a
                 className="shade-source-link"
-                href={SHADEMAP_REFERENCE_URL}
+                href="https://www.openstreetmap.org/copyright"
                 target="_blank"
                 rel="noreferrer"
               >
-                {mapText.shadeSource}
+                {mapText.shadeAttribution}
               </a>
-              <div className="shade-time-options" role="group" aria-label={mapText.choosePeriod}>
-                {SHADE_PERIODS.map((period) => (
-                  <button
-                    key={period.id}
-                    type="button"
-                    aria-pressed={shadowPeriod === period.id}
-                    className={shadowPeriod === period.id ? "active" : ""}
-                    onClick={() => setShadowPeriod(period.id)}
-                  >
-                    {period.label}
-                  </button>
-                ))}
-              </div>
               <div className="shade-legend">
                 <span><i className="shade-swatch shade-high" />{mapText.moreShade}</span>
                 <span><i className="shade-swatch shade-partial" />{mapText.partialShade}</span>

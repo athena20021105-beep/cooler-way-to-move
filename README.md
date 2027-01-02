@@ -97,13 +97,16 @@ Users will be able to compare different route options:
 
 The navigation MVP calculates pedestrian routes between the available Tainan landmarks or custom endpoints chosen by searching Taiwan places or clicking the map. It draws the route on the map and displays distance, estimated walking time, and turn-by-turn instructions. Place searches are user-triggered (not autocomplete), pass the entered query to OpenStreetMap Nominatim, and are limited to one upstream request per second with a 24-hour in-memory cache. Do not search for private or confidential addresses. For walks estimated at 30 minutes or longer and no more than 200 km or 24 hours, the server filters Tainan cooling facilities and 7-ELEVEN locations near the route, then asks OpenAI to recommend up to two rest stops; rest-stop data currently covers Tainan only. The app recalculates the route with those stops; users can remove them and recalculate. Convenience-store seating, air conditioning, and opening status are not guaranteed. Google Maps receives the same itinerary as waypoints but calculates its own route. Live location tracking is not provided by the app.
 
+The weather panel retrieves the Central Weather Administration's 36-hour county forecast for Tainan and displays forecast periods, temperature ranges, and precipitation probability. This does not yet include current observations or drive route recommendations. Configure `CWA_API_KEY` on the server to enable live forecasts; when the key is not configured, the panel clearly labels its sample forecast as simulated and not live.
+
 ### 2. Interactive Environmental Map
 
 The map is designed to integrate multiple environmental and urban information layers:
 
 - Time-dependent shade coverage.
 - An embedded ShadeMap reference view for the selected Tainan location and time; switch back to the facility map to see the project's own layers.
-- A time-selectable demonstration shade overlay around central Tainan, visually referenced against [ShadeMap's Tainan view](https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m). The displayed polygons are simulated and are not live ShadeMap data or verified shade measurements.
+- A date- and time-selectable solar-shadow estimate over the street map. The prototype retrieves mapped building footprints and individually mapped trees for the visible neighborhood from OpenStreetMap via Overpass, computes the sun's position for Tainan, and projects approximate shadows onto the map. It uses tagged heights where available, estimates building height from floor count when possible, and otherwise uses defaults (9 m buildings, 6 m trees, and 2 m tree-canopy radius). It does not model terrain, roof shapes, canopy transparency, or unmapped objects and is not a verified shade measurement. Attribution: © OpenStreetMap contributors.
+- An embedded [ShadeMap Tainan reference view](https://shademap.app/@22.99259,120.20507,15z,1797909318913t,0b,0p,0m) for comparison.
 - Drinking-water facilities.
 - Public toilets loaded from `public/fac_p_07.csv`.
 - Cooling and resting points loaded from `public/Preview_Data.csv`.
@@ -461,6 +464,7 @@ GEOCODING_SEARCH_URL=https://nominatim.openstreetmap.org/search
 ```
 
 The OpenAI key is used only by the server-side rest-stop recommendation endpoint. Do not prefix it with `NEXT_PUBLIC_`.
+`CWA_API_KEY` is required for the server-side Tainan weather forecast endpoint; obtain it from the Central Weather Administration Open Data Platform. Do not expose it through a `NEXT_PUBLIC_` variable.
 `GEOCODING_SEARCH_URL` can point to a compatible search provider if Nominatim is unavailable or must be replaced. The app identifies itself in requests, caches exact queries in process memory, and spaces upstream requests at least one second apart; deployments with multiple app instances need shared rate limiting and caching to stay within the public service policy. Search results and the map require OpenStreetMap attribution.
 
 Never commit private API keys or sensitive user information to GitHub.
@@ -499,7 +503,7 @@ The initial demonstration will focus on pedestrian navigation within a selected 
 - [x] Import public toilet data.
 - [x] Add cooling and resting spaces.
 - [ ] Integrate shade information.
-- [ ] Integrate weather information.
+- [x] Integrate 36-hour weather forecast information.
 - [x] Implement map layer controls.
 - [ ] Build the weather-adaptive homepage map with prioritized rest and resource recommendations.
 
