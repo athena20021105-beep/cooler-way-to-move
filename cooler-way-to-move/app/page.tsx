@@ -32,7 +32,7 @@ import {
   type WalkingRouteResult,
 } from "@/lib/routing";
 
-const MIN_REST_STOP_DURATION_SECONDS = 30 * 60;
+const MIN_REST_STOP_DURATION_SECONDS = 20 * 60;
 const MAX_AI_REST_STOPS = 2;
 const MAX_ROUTE_LOCATIONS = 5;
 const MAX_REST_STOP_ROUTE_DISTANCE_METERS = 200_000;
@@ -41,6 +41,7 @@ const MAX_REST_STOP_ROUTE_DURATION_SECONDS = 24 * 60 * 60;
 type MapPickTarget = "origin" | "destination";
 type PlaceSearchResult = RouteLocation & { displayName: string };
 type Language = "en" | "zh";
+type RoutePreference = "shade" | "fastest";
 const LANGUAGE_STORAGE_KEY = "cooler-language";
 
 function getStoredLanguage(): Language {
@@ -75,17 +76,17 @@ const translations = {
     weatherEmpty: "No forecast periods are available.",
     weatherDemo: "Simulated data · not live",
     cityName: "Tainan City", rainChance: "Rain", low: "Low", high: "High",
-    routePreferences: "Route preferences", cooler: "Cooler route", shade: "More shade",
+    routePreferences: "Route preferences", cooler: "More shade", shade: "Up to 15% extra distance",
     fastest: "Fastest", short: "Short route", starting: "Starting point", destination: "Destination",
     stop: "Stop", addStop: "Add a stop", leave: "Leave now",
-    walkingRoute: "Walking route", ready: "Ready to plan", routeNote: "Routes use the pedestrian network. For live turn-by-turn guidance, open the route in Google Maps.",
+    walkingRoute: "Walking route", ready: "Ready to plan", routeNote: "Routes use the pedestrian network. Google Maps may recalculate the route, so the shade preference may not be retained.",
     distance: "Distance", estimated: "Estimated walk", directions: "Turn-by-turn directions",
     recalculate: "Recalculate route", findRoute: "Find walking route", googleNav: "Start navigation in Google Maps",
     searchPlace: "Search a Taiwan address or place", searchDestination: "Destination", searchOrigin: "Origin",
     searchPlaceholder: "e.g. Anping Fort, Tainan", searchAria: "Search places", setAs: "Set as",
     searchSending: "Search text is sent to OpenStreetMap; do not enter private addresses.",
     nominatimPolicy: "Nominatim usage policy", searching: "Searching Taiwan places…",
-    aiRest: "AI rest stops", aiRestHint: "Recommended for walks over 30 minutes",
+    aiRest: "AI rest stops", aiRestHint: "Recommended for walks of 20 minutes or more",
     restDistance: "About", fromRoute: "from the original route", restDisclaimer: "Cooling places are based on database information; verify seating, air conditioning and opening status onsite.",
     removeRest: "Remove rest stop", mapOrigin: "Choose origin on the map", mapDestination: "Choose destination on the map",
     home: "Home", map: "Map", profile: "Profile", steps: "steps", min: "min",
@@ -97,7 +98,7 @@ const translations = {
     noPlaces: "No matching Taiwan place found. Try another keyword.",
     searchFailed: "An error occurred while searching places.",
     sameLocation: "Choose different origin and destination locations.",
-    calculating: "Calculating walking route…", under30: "Estimated walking time is under 30 minutes, so no rest stops are added.",
+    calculating: "Calculating walking route…", under20: "Estimated walking time is under 20 minutes, so no rest stops are added.",
     routeTooLarge: "AI rest stops support routes up to 200 km or 24 hours. The basic route is retained.",
     stopLimit: "The route has reached its stop limit, so no more AI rest stops can be added.",
     findingRest: "Finding cooling places along the route…", noRest: "No suitable cooling place was found nearby. The original route is retained.",
@@ -108,6 +109,10 @@ const translations = {
     restRemoved: "Rest stop removed. Recalculate to prevent this location from being recommended again.",
     routeInvalid: "The route service returned invalid data.",
     restInvalid: "The AI rest-stop service returned invalid data.",
+    shadeDataUnavailable: "Shade data is unavailable; showing the fastest route.",
+    shadeNoAlternatives: "No alternate route was found within the 15% detour limit; showing the fastest route.",
+    shadeNoSun: "There is no sunlight at the selected time; showing the fastest route.",
+    shadeCoverage: (percent: number) => `Estimated shade coverage: ${percent}%`,
     cannotRoute: "Unable to calculate walking route.", cannotRest: "Unable to recommend rest stops.",
   },
   zh: {
@@ -118,17 +123,17 @@ const translations = {
     weatherEmpty: "目前沒有可顯示的預報時段。",
     weatherDemo: "模擬資料 · 非即時",
     cityName: "臺南市", rainChance: "降雨機率", low: "低溫", high: "高溫",
-    routePreferences: "路線偏好", cooler: "涼適路線", shade: "較多遮蔭",
+    routePreferences: "路線偏好", cooler: "較多遮蔭", shade: "最多多走 15%",
     fastest: "最快路線", short: "最短路線", starting: "起點", destination: "目的地",
     stop: "停留點", addStop: "新增停留點", leave: "現在出發",
-    walkingRoute: "步行路線", ready: "準備規劃", routeNote: "路線使用步行交通網路。若需即時導航，請在 Google Maps 開啟路線。",
+    walkingRoute: "步行路線", ready: "準備規劃", routeNote: "路線使用步行交通網路；Google Maps 可能會重新規劃，因此不一定保留遮蔭偏好。",
     distance: "距離", estimated: "預估步行時間", directions: "逐步導航",
     recalculate: "重新計算路線", findRoute: "尋找步行路線", googleNav: "在 Google Maps 開始導航",
     searchPlace: "搜尋台灣地址或地點", searchDestination: "目的地", searchOrigin: "起點",
     searchPlaceholder: "例如：台南安平古堡", searchAria: "搜尋地點", setAs: "設為",
     searchSending: "搜尋文字會傳送至 OpenStreetMap；請勿輸入私人地址。",
     nominatimPolicy: "Nominatim 使用政策", searching: "正在搜尋台灣地點…",
-    aiRest: "AI 途中休息點", aiRestHint: "步行 30 分鐘以上推薦",
+    aiRest: "AI 途中休息點", aiRestHint: "步行 20 分鐘以上推薦",
     restDistance: "距原路線約", fromRoute: "", restDisclaimer: "涼適點依資料庫資訊；超商座位、空調與營業狀態請現場確認。",
     removeRest: "移除休息點", mapOrigin: "在地圖選擇起點", mapDestination: "在地圖選擇目的地",
     home: "首頁", map: "地圖", profile: "個人資料", steps: "步驟", min: "分鐘",
@@ -140,7 +145,7 @@ const translations = {
     noPlaces: "找不到符合的台灣地點，請換個關鍵字再試。",
     searchFailed: "搜尋地點時發生錯誤。",
     sameLocation: "請選擇不同的起點和目的地。",
-    calculating: "正在計算步行路線…", under30: "預估步行未達 30 分鐘，暫不自動安排休息點。",
+    calculating: "正在計算步行路線…", under20: "預估步行未達 20 分鐘，暫不自動安排休息點。",
     routeTooLarge: "AI 休息點目前僅支援 200 公里或 24 小時內的路線，已保留基本路線。",
     stopLimit: "目前路線已達停留點上限，無法再加入 AI 休息點。",
     findingRest: "正在尋找沿線涼適點…", noRest: "沿線附近沒有合適的涼適點資料，已保留原路線。",
@@ -151,6 +156,10 @@ const translations = {
     restRemoved: "已移除休息點；重新計算路線後，AI 不會再次推薦此地點。",
     routeInvalid: "路線服務回傳的資料格式無效。",
     restInvalid: "AI 休息點服務回傳的資料格式無效。",
+    shadeDataUnavailable: "目前無法取得遮蔭資料，已改用最快路線。",
+    shadeNoAlternatives: "找不到繞路在 15% 內的替代路線，已使用最快路線。",
+    shadeNoSun: "所選時間沒有日照，已使用最快路線。",
+    shadeCoverage: (percent: number) => `估計路線約 ${percent}% 受陰影覆蓋`,
     cannotRoute: "無法計算步行路線。", cannotRest: "無法推薦中途休息點。",
   },
 } as const;
@@ -252,7 +261,10 @@ function orderStopsAlongRoute(
   });
 }
 
-async function requestWalkingRoute(locations: RouteLocation[]): Promise<WalkingRouteResult> {
+async function requestWalkingRoute(
+  locations: RouteLocation[],
+  preference: RoutePreference,
+): Promise<WalkingRouteResult> {
   const response = await fetch("/api/route", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -261,6 +273,7 @@ async function requestWalkingRoute(locations: RouteLocation[]): Promise<WalkingR
         lat: place.latitude,
         lon: place.longitude,
       })),
+      preference,
     }),
   });
   const payload: unknown = await response.json();
@@ -271,6 +284,85 @@ async function requestWalkingRoute(locations: RouteLocation[]): Promise<WalkingR
     throw new Error("路線服務回傳的資料格式無效。");
   }
   return payload;
+}
+
+function isShadeScoreResponse(
+  value: unknown,
+): value is { coverages: number[]; hasSunlight: boolean } {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  return Array.isArray(candidate.coverages)
+    && candidate.coverages.every((coverage) =>
+      typeof coverage === "number"
+      && Number.isFinite(coverage)
+      && coverage >= 0
+      && coverage <= 1)
+    && typeof candidate.hasSunlight === "boolean";
+}
+
+async function requestPreferredWalkingRoute(
+  locations: RouteLocation[],
+  preference: RoutePreference,
+  departureTime: string,
+  messages: {
+    shadeDataUnavailable: string;
+    shadeNoAlternatives: string;
+    shadeNoSun: string;
+  },
+): Promise<{ route: WalkingRouteResult; message: string }> {
+  const baseRoute = await requestWalkingRoute(locations, preference);
+  if (preference === "fastest") return { route: baseRoute, message: "" };
+
+  const candidates = [baseRoute, ...(baseRoute.alternatives ?? [])];
+  let response: Response;
+  try {
+    response = await fetch("/api/shadows", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        routes: candidates.map((candidate) => candidate.coordinates),
+        departureTime,
+      }),
+    });
+    const payload: unknown = await response.json();
+    if (!response.ok || !isShadeScoreResponse(payload)
+      || payload.coverages.length !== candidates.length) {
+      throw new Error("Shade coverage request returned invalid data.");
+    }
+    if (!payload.hasSunlight) {
+      return {
+        route: baseRoute,
+        message: messages.shadeNoSun,
+      };
+    }
+
+    const shortestDistance = Math.min(...candidates.map((candidate) => candidate.distanceMeters));
+    const maxDistance = shortestDistance * 1.15;
+    let selectedIndex = -1;
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      if (!candidate || candidate.distanceMeters > maxDistance) continue;
+      const current = selectedIndex < 0 ? undefined : candidates[selectedIndex];
+      const currentCoverage = selectedIndex < 0 ? -1 : payload.coverages[selectedIndex] ?? -1;
+      const candidateCoverage = payload.coverages[index] ?? -1;
+      if (
+        !current
+        || candidateCoverage > currentCoverage
+        || (candidateCoverage === currentCoverage
+          && candidate.distanceMeters < current.distanceMeters)
+      ) {
+        selectedIndex = index;
+      }
+    }
+
+    const selectedRoute = candidates[selectedIndex] ?? baseRoute;
+    return {
+      route: { ...selectedRoute, shadeCoverage: payload.coverages[selectedIndex] ?? 0 },
+      message: candidates.length === 1 ? messages.shadeNoAlternatives : "",
+    };
+  } catch {
+    return { route: baseRoute, message: messages.shadeDataUnavailable };
+  }
 }
 
 async function requestRestStopRecommendations(
@@ -335,6 +427,8 @@ export default function Home() {
     getServerLanguage,
   );
   const [mapView, setMapView] = useState<MapViewMode>("facilities");
+  const [routePreference, setRoutePreference] = useState<RoutePreference>("shade");
+  const [shadeDateTime, setShadeDateTime] = useState<{ date: string; time: string } | null>(null);
   const [originId, setOriginId] = useState("tainan-station");
   const [destinationId, setDestinationId] = useState("hayashi-department-store");
   const [stops, setStops] = useState(["Chihkan Tower"]);
@@ -353,6 +447,7 @@ export default function Home() {
   const [routing, setRouting] = useState(false);
   const [routingStatus, setRoutingStatus] = useState("");
   const [restStopMessage, setRestStopMessage] = useState("");
+  const [routePreferenceMessage, setRoutePreferenceMessage] = useState("");
   const t = translations[language];
   const [weatherForecast, setWeatherForecast] = useState<WeatherForecast | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
@@ -425,6 +520,7 @@ export default function Home() {
   const clearRoute = () => {
     setRoute(null);
     setRouteError("");
+    setRoutePreferenceMessage("");
     setRestStops([]);
     setExcludedRestStopIds([]);
     setRestStopMessage("");
@@ -530,15 +626,29 @@ export default function Home() {
     setRestStops([]);
     setRouteError("");
     setRestStopMessage("");
+    setRoutePreferenceMessage("");
     setMapView("facilities");
     let hasCalculatedBaseRoute = false;
     try {
-      const initialRoute = await requestWalkingRoute(baseWaypoints);
+      const selectedDeparture = shadeDateTime
+        ? new Date(`${shadeDateTime.date}T${shadeDateTime.time}:00+08:00`)
+        : new Date();
+      const departureTime = Number.isNaN(selectedDeparture.getTime())
+        ? new Date().toISOString()
+        : selectedDeparture.toISOString();
+      const initialResult = await requestPreferredWalkingRoute(
+        baseWaypoints,
+        routePreference,
+        departureTime,
+        t,
+      );
+      const initialRoute = initialResult.route;
       setRoute(initialRoute);
+      setRoutePreferenceMessage(initialResult.message);
       hasCalculatedBaseRoute = true;
 
       if (initialRoute.durationSeconds < MIN_REST_STOP_DURATION_SECONDS) {
-        setRestStopMessage(t.under30);
+        setRestStopMessage(t.under20);
         return;
       }
       if (
@@ -574,11 +684,16 @@ export default function Home() {
         initialRoute.coordinates,
         [...selectedStops, ...recommendations],
       );
-      const finalRoute = await requestWalkingRoute(
+      const finalResult = await requestPreferredWalkingRoute(
         origin && destination ? [origin, ...finalStops, destination] : baseWaypoints,
+        routePreference,
+        departureTime,
+        t,
       );
+      const finalRoute = finalResult.route;
       setRestStops(recommendations);
       setRoute(finalRoute);
+      setRoutePreferenceMessage(finalResult.message || initialResult.message);
       setRestStopMessage(language === "zh"
         ? `AI 已加入 ${recommendations.length} 個沿線休息點。`
         : `AI added ${recommendations.length} ${t.restAdded}.`);
@@ -694,11 +809,27 @@ export default function Home() {
           </div>
 
           <div className="route-presets" aria-label={t.routePreferences}>
-            <button className="route-preset active" type="button">
+            <button
+              className={`route-preset${routePreference === "shade" ? " active" : ""}`}
+              type="button"
+              aria-pressed={routePreference === "shade"}
+              onClick={() => {
+                setRoutePreference("shade");
+                clearRoute();
+              }}
+            >
               <span className="preset-icon shade"><Sun size={16} /></span>
               <span><strong>{t.cooler}</strong><small>{t.shade}</small></span>
             </button>
-            <button className="route-preset" type="button">
+            <button
+              className={`route-preset${routePreference === "fastest" ? " active" : ""}`}
+              type="button"
+              aria-pressed={routePreference === "fastest"}
+              onClick={() => {
+                setRoutePreference("fastest");
+                clearRoute();
+              }}
+            >
               <span className="preset-icon fast"><Navigation size={16} /></span>
               <span><strong>{t.fastest}</strong><small>{t.short}</small></span>
             </button>
@@ -912,6 +1043,14 @@ export default function Home() {
                   <div><strong>{formatDistance(route.distanceMeters)}</strong><small>{t.distance}</small></div>
                   <div><strong>{formatDuration(route.durationSeconds, language)}</strong><small>{t.estimated}</small></div>
                 </div>
+                {route.shadeCoverage !== undefined && (
+                  <p className="route-note" role="status">
+                    {t.shadeCoverage(Math.round(route.shadeCoverage * 100))}
+                  </p>
+                )}
+                {routePreferenceMessage && (
+                  <p className="route-note" role="status">{routePreferenceMessage}</p>
+                )}
                 <section className="rest-stop-panel" aria-label={t.restAria}>
                   <div className="rest-stop-heading">
                     <Sparkles size={15} />
@@ -1000,6 +1139,7 @@ export default function Home() {
           onCancelMapPick={() => setMapPickTarget(null)}
           mapView={mapView}
           onMapViewChange={setMapView}
+          onShadowDateTimeChange={(date, time) => setShadeDateTime({ date, time })}
           language={language}
         />
       </section>

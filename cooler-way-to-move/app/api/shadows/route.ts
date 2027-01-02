@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
+import { createShadowFeatureCollection, getSolarPosition } from "@/lib/shadows";
+import type { RouteCoordinate } from "@/lib/routing";
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 const CACHE_TTL_MS = 10 * 60 * 1_000;
 const MAX_CACHE_ENTRIES = 100;
 const MAX_FEATURES = 2_000;
+const MAX_ROUTE_CELLS = 200;
 const DEFAULT_BUILDING_HEIGHT_METERS = 9;
 const DEFAULT_TREE_HEIGHT_METERS = 6;
 const MIN_REQUEST_INTERVAL_MS = 1_000;
+const ROUTE_CELL_SIZE_DEGREES = 0.005;
+const METERS_PER_LATITUDE_DEGREE = 110_540;
 
 type ShadowObstacle = GeoJSON.Feature<
   GeoJSON.Polygon,
@@ -203,6 +208,170 @@ async function waitForRequestSlot(signal: AbortSignal): Promise<boolean> {
   }
 }
 
+async function fetchOverpass(query: string, request: Request): Promise<Response | null> {
+  const controller = new AbortController();
+  const abortRequest = () => controller.abort();
+  const timeout = setTimeout(() => controller.abort(), 25_000);
+  request.signal.addEventListener("abort", abortRequest, { once: true });
+  try {
+    const hasRequestSlot = await waitForRequestSlot(controller.signal);
+    if (!hasRequestSlot) return null;
+    return await fetch(OVERPASS_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json",
+        "User-Agent": "CoolerWayToMove/0.1",
+      },
+      body: new URLSearchParams({ data: query }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (!request.signal.aborted) {
+      console.error("OpenStreetMap shadow data request failed:", error);
+    }
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    request.signal.removeEventListener("abort", abortRequest);
+  }
+}
+
+function isRouteCoordinate(value: unknown): value is RouteCoordinate {
+  return Array.isArray(value)
+    && value.length === 2
+    && typeof value[0] === "number"
+    && Number.isFinite(value[0])
+    && value[0] >= -180
+    && value[0] <= 180
+    && typeof value[1] === "number"
+    && Number.isFinite(value[1])
+    && value[1] >= -90
+    && value[1] <= 90;
+}
+
+function getRouteCells(routes: RouteCoordinate[][]): string[] {
+  const cells = new Set<string>();
+  for (const route of routes) {
+    for (const [longitude, latitude] of route) {
+      const latitudeCell = Math.floor(latitude / ROUTE_CELL_SIZE_DEGREES);
+      const longitudeCell = Math.floor(longitude / ROUTE_CELL_SIZE_DEGREES);
+      for (let latitudeOffset = -1; latitudeOffset <= 1; latitudeOffset += 1) {
+        for (let longitudeOffset = -1; longitudeOffset <= 1; longitudeOffset += 1) {
+          cells.add(`${latitudeCell + latitudeOffset},${longitudeCell + longitudeOffset}`);
+        }
+      }
+    }
+  }
+  return [...cells].sort();
+}
+
+function createRouteShadowQuery(cells: string[]): string {
+  const queries = cells.flatMap((cell) => {
+    const [latitudeCell, longitudeCell] = cell.split(",").map(Number);
+    const south = Math.max(-90, latitudeCell * ROUTE_CELL_SIZE_DEGREES);
+    const west = Math.max(-180, longitudeCell * ROUTE_CELL_SIZE_DEGREES);
+    const north = Math.min(90, south + ROUTE_CELL_SIZE_DEGREES);
+    const east = Math.min(180, west + ROUTE_CELL_SIZE_DEGREES);
+    const bounds = `${south},${west},${north},${east}`;
+    return [
+      `way["building"](${bounds});`,
+      `way["natural"="tree"](${bounds});`,
+      `node["natural"="tree"](${bounds});`,
+    ];
+  });
+  return `[out:json][timeout:25];(${queries.join("")});out body geom;`;
+}
+
+function isPointInRing(point: RouteCoordinate, ring: number[][]): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index++) {
+    const currentPoint = ring[index];
+    const previousPoint = ring[previous];
+    if (!currentPoint || !previousPoint) continue;
+    const crosses = (currentPoint[1] > point[1]) !== (previousPoint[1] > point[1])
+      && point[0] < ((previousPoint[0] - currentPoint[0]) * (point[1] - currentPoint[1]))
+        / (previousPoint[1] - currentPoint[1]) + currentPoint[0];
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
+function indexShadowsByCell(
+  shadows: ReturnType<typeof createShadowFeatureCollection>,
+): Map<string, typeof shadows.features> {
+  const index = new Map<string, typeof shadows.features>();
+  for (const feature of shadows.features) {
+    const points = feature.geometry.coordinates.flat();
+    if (points.length === 0) continue;
+    let minLongitude = Number.POSITIVE_INFINITY;
+    let maxLongitude = Number.NEGATIVE_INFINITY;
+    let minLatitude = Number.POSITIVE_INFINITY;
+    let maxLatitude = Number.NEGATIVE_INFINITY;
+    for (const point of points) {
+      minLongitude = Math.min(minLongitude, point[0]);
+      maxLongitude = Math.max(maxLongitude, point[0]);
+      minLatitude = Math.min(minLatitude, point[1]);
+      maxLatitude = Math.max(maxLatitude, point[1]);
+    }
+    const minLongitudeCell = Math.floor(minLongitude / ROUTE_CELL_SIZE_DEGREES);
+    const maxLongitudeCell = Math.floor(maxLongitude / ROUTE_CELL_SIZE_DEGREES);
+    const minLatitudeCell = Math.floor(minLatitude / ROUTE_CELL_SIZE_DEGREES);
+    const maxLatitudeCell = Math.floor(maxLatitude / ROUTE_CELL_SIZE_DEGREES);
+
+    for (let latitudeCell = minLatitudeCell; latitudeCell <= maxLatitudeCell; latitudeCell += 1) {
+      for (let longitudeCell = minLongitudeCell; longitudeCell <= maxLongitudeCell; longitudeCell += 1) {
+        const key = `${latitudeCell},${longitudeCell}`;
+        const features = index.get(key);
+        if (features) features.push(feature);
+        else index.set(key, [feature]);
+      }
+    }
+  }
+  return index;
+}
+
+function getRouteShadeCoverage(
+  route: RouteCoordinate[],
+  shadowIndex: Map<string, ReturnType<typeof createShadowFeatureCollection>["features"]>,
+): number {
+  let routeLengthMeters = 0;
+  let shadedMeters = 0;
+
+  for (let index = 1; index < route.length; index += 1) {
+    const start = route[index - 1];
+    const end = route[index];
+    if (!start || !end) continue;
+    const latitudeRadians = ((start[1] + end[1]) / 2) * Math.PI / 180;
+    const deltaX = (end[0] - start[0]) * 111_320 * Math.cos(latitudeRadians);
+    const deltaY = (end[1] - start[1]) * METERS_PER_LATITUDE_DEGREE;
+    const segmentLength = Math.hypot(deltaX, deltaY);
+    if (segmentLength === 0) continue;
+
+    const sampleCount = Math.max(1, Math.ceil(segmentLength / 10));
+    const sampleLength = segmentLength / sampleCount;
+    routeLengthMeters += segmentLength;
+    for (let sample = 0; sample < sampleCount; sample += 1) {
+      const fraction = (sample + 0.5) / sampleCount;
+      const point: RouteCoordinate = [
+        start[0] + (end[0] - start[0]) * fraction,
+        start[1] + (end[1] - start[1]) * fraction,
+      ];
+      const cell = `${Math.floor(point[1] / ROUTE_CELL_SIZE_DEGREES)},${Math.floor(point[0] / ROUTE_CELL_SIZE_DEGREES)}`;
+      const isShaded = (shadowIndex.get(cell) ?? []).some((feature) => {
+        const [outerRing, ...holes] = feature.geometry.coordinates;
+        return outerRing !== undefined
+          && isPointInRing(point, outerRing)
+          && !holes.some((hole) => isPointInRing(point, hole));
+      });
+      if (isShaded) shadedMeters += sampleLength;
+    }
+  }
+
+  return routeLengthMeters === 0 ? 0 : shadedMeters / routeLengthMeters;
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const bounds = ["south", "west", "north", "east"].map((key) =>
@@ -246,32 +415,10 @@ export async function GET(request: Request) {
     "out body geom;",
   ].join("");
 
-  let response: Response;
-  const controller = new AbortController();
-  const abortRequest = () => controller.abort();
-  const timeout = setTimeout(() => controller.abort(), 25_000);
-  request.signal.addEventListener("abort", abortRequest, { once: true });
-  try {
-    const hasRequestSlot = await waitForRequestSlot(controller.signal);
-    if (!hasRequestSlot) return new Response(null, { status: 499 });
-    response = await fetch(OVERPASS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Accept": "application/json",
-        "User-Agent": "CoolerWayToMove/0.1",
-      },
-      body: new URLSearchParams({ data: query }),
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } catch (error) {
+  const response = await fetchOverpass(query, request);
+  if (!response) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
-    console.error("OpenStreetMap shadow data request failed:", error);
     return NextResponse.json({ error: "shadow_data_unavailable" }, { status: 502 });
-  } finally {
-    clearTimeout(timeout);
-    request.signal.removeEventListener("abort", abortRequest);
   }
 
   if (!response.ok) {
@@ -299,4 +446,94 @@ export async function GET(request: Request) {
   }
   obstacleCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, features });
   return NextResponse.json({ features });
+}
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "invalid_shade_route_request" }, { status: 400 });
+  }
+
+  if (!isRecord(body)
+    || !Array.isArray(body.routes)
+    || body.routes.length < 1
+    || body.routes.length > 3
+    || !body.routes.every((route) =>
+      Array.isArray(route)
+      && route.length >= 2
+      && route.length <= 10_000
+      && route.every(isRouteCoordinate))
+    || typeof body.departureTime !== "string"
+    || !Number.isFinite(Date.parse(body.departureTime))
+  ) {
+    return NextResponse.json({ error: "invalid_shade_route_request" }, { status: 400 });
+  }
+
+  const routes = body.routes as RouteCoordinate[][];
+  const cells = getRouteCells(routes);
+  if (cells.length > MAX_ROUTE_CELLS) {
+    return NextResponse.json({ error: "shade_route_too_large" }, { status: 413 });
+  }
+  const cacheKey = `route:${cells.join("|")}`;
+  const cached = obstacleCache.get(cacheKey);
+  let obstacles = cached && cached.expiresAt > Date.now() ? cached.features : null;
+  if (!obstacles) {
+    const response = await fetchOverpass(createRouteShadowQuery(cells), request);
+    if (!response) {
+      if (request.signal.aborted) return new Response(null, { status: 499 });
+      return NextResponse.json({ error: "shadow_data_unavailable" }, { status: 502 });
+    }
+    if (!response.ok) {
+      console.error(`OpenStreetMap shadow data returned HTTP ${response.status}.`);
+      return NextResponse.json({ error: "shadow_data_unavailable" }, { status: 502 });
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      console.error("OpenStreetMap shadow data returned invalid JSON:", error);
+      return NextResponse.json({ error: "shadow_data_invalid" }, { status: 502 });
+    }
+    obstacles = parseOverpassResponse(payload);
+    if (!obstacles) {
+      console.error("Could not parse OpenStreetMap building and tree data.");
+      return NextResponse.json({ error: "shadow_data_invalid" }, { status: 502 });
+    }
+    if (obstacleCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = obstacleCache.keys().next().value;
+      if (oldestKey !== undefined) obstacleCache.delete(oldestKey);
+    }
+    obstacleCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, features: obstacles });
+  }
+
+  const departureDate = new Date(body.departureTime);
+  const shadowsByRoute = routes.map((route) => {
+    const middlePoint = route[Math.floor(route.length / 2)];
+    if (!middlePoint) {
+      return createShadowFeatureCollection([], 0, 0, 0);
+    }
+    const solarPosition = getSolarPosition(departureDate, middlePoint[1], middlePoint[0]);
+    return createShadowFeatureCollection(
+      obstacles,
+      middlePoint[1],
+      solarPosition.azimuthDegrees,
+      solarPosition.elevationDegrees,
+    );
+  });
+  const coverages = routes.map((route, index) => {
+    const shadows = shadowsByRoute[index];
+    return shadows
+      ? getRouteShadeCoverage(route, indexShadowsByCell(shadows))
+      : 0;
+  });
+  const middleRoutePoint = routes[0]?.[Math.floor((routes[0]?.length ?? 0) / 2)];
+  const hasSunlight = middleRoutePoint
+    ? getSolarPosition(departureDate, middleRoutePoint[1], middleRoutePoint[0])
+      .elevationDegrees > 3
+    : false;
+
+  return NextResponse.json({ coverages, hasSunlight });
 }

@@ -376,6 +376,7 @@ function toRouteEndpointFeatureCollection(
 }
 
 export type MapViewMode = "shademap" | "facilities";
+type GeolocationStatus = "ready" | "tracking" | "background" | "unavailable";
 
 type MapViewProps = {
   routeCoordinates: RouteCoordinate[] | null;
@@ -393,6 +394,7 @@ type MapViewProps = {
   onCancelMapPick: () => void;
   mapView: MapViewMode;
   onMapViewChange: (view: MapViewMode) => void;
+  onShadowDateTimeChange: (date: string, time: string) => void;
 };
 
 export default function MapView({
@@ -407,6 +409,7 @@ export default function MapView({
   onCancelMapPick,
   mapView,
   onMapViewChange,
+  onShadowDateTimeChange,
 }: MapViewProps) {
   const mapText = language === "zh"
     ? {
@@ -432,6 +435,12 @@ export default function MapView({
       shadowUnavailable: "陰影資料暫時無法取得，請稍後重試。",
       shadowApproximation: "以 OpenStreetMap 標記估算；高度缺漏會採預設值。樹冠、地形及遮蔽物細節可能不完整。",
       sunBelowHorizon: "所選時間太陽在地平線下，沒有日照陰影。",
+      locationStatus: {
+        ready: "點擊右上角定位按鈕，開始 GPS 即時追蹤。",
+        tracking: "GPS 即時定位中；位置會隨移動更新。",
+        background: "GPS 仍在更新位置；點擊定位按鈕可重新置中。",
+        unavailable: "GPS 無法使用；請檢查裝置支援、位置權限與安全連線。",
+      },
       shadeAttribution: "建物／樹木資料 © OpenStreetMap contributors",
       moreShade: "建物陰影",
       partialShade: "樹木陰影",
@@ -467,6 +476,12 @@ export default function MapView({
       shadowUnavailable: "Shadow data is temporarily unavailable. Try again later.",
       shadowApproximation: "Estimated from OpenStreetMap tags. Missing heights use defaults; canopy, terrain, and other obstructions may be incomplete.",
       sunBelowHorizon: "The sun is below the horizon at the selected time.",
+      locationStatus: {
+        ready: "Select the location button at the top right to start live GPS tracking.",
+        tracking: "Live GPS tracking is on; your position updates as you move.",
+        background: "GPS still updates your position; select the location button to recenter.",
+        unavailable: "GPS is unavailable. Check device support, location permission, and secure connection.",
+      },
       shadeAttribution: "Building / tree data © OpenStreetMap contributors",
       moreShade: "Building shadows",
       partialShade: "Tree shadows",
@@ -484,6 +499,7 @@ export default function MapView({
   const mapPickTargetRef = useRef(mapPickTarget);
   const languageRef = useRef(language);
   const onMapLocationPickRef = useRef(onMapLocationPick);
+  const onShadowDateTimeChangeRef = useRef(onShadowDateTimeChange);
   const [facilities, setFacilities] = useState<CoolingFacility[]>([]);
   const [publicToilets, setPublicToilets] = useState<PublicToilet[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -505,14 +521,16 @@ export default function MapView({
   const [dataError, setDataError] = useState("");
   const [toiletDataError, setToiletDataError] = useState("");
   const [tileError, setTileError] = useState(false);
+  const [geolocationStatus, setGeolocationStatus] = useState<GeolocationStatus>("ready");
 
   useEffect(() => {
     mapPickTargetRef.current = mapPickTarget;
     onMapLocationPickRef.current = onMapLocationPick;
+    onShadowDateTimeChangeRef.current = onShadowDateTimeChange;
     if (mapRef.current) {
       mapRef.current.getCanvas().style.cursor = mapPickTarget ? "crosshair" : "";
     }
-  }, [mapPickTarget, onMapLocationPick]);
+  }, [mapPickTarget, onMapLocationPick, onShadowDateTimeChange]);
 
   useEffect(() => {
     languageRef.current = language;
@@ -523,9 +541,16 @@ export default function MapView({
       const current = getTaiwanDateTime(new Date());
       setShadowDate(current.date);
       setShadowTime(current.time);
+      onShadowDateTimeChangeRef.current(current.date, current.time);
     });
     return () => window.cancelAnimationFrame(frame);
   }, []);
+
+  const updateShadowDateTime = (date: string, time: string) => {
+    setShadowDate(date);
+    setShadowTime(time);
+    onShadowDateTimeChange(date, time);
+  };
 
   useEffect(() => {
     const map = mapRef.current;
@@ -619,16 +644,31 @@ export default function MapView({
 
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(
-      new maplibregl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: true },
-        trackUserLocation: true,
-      }),
-      "top-right",
-    );
+    const geolocateControl = new maplibregl.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true, maximumAge: 5_000, timeout: 10_000 },
+      trackUserLocation: true,
+      showUserLocation: true,
+      showAccuracyCircle: true,
+    });
+    geolocateControl.on("trackuserlocationstart", () => setGeolocationStatus("tracking"));
+    geolocateControl.on("trackuserlocationend", () => setGeolocationStatus("background"));
+    geolocateControl.on("userlocationlostfocus", () => setGeolocationStatus("background"));
+    geolocateControl.on("userlocationfocus", () => setGeolocationStatus("tracking"));
+    geolocateControl.on("error", () => setGeolocationStatus("unavailable"));
+    map.addControl(geolocateControl, "top-right");
 
     map.on("load", () => {
       if (cancelled) return;
+      if (!navigator.geolocation) setGeolocationStatus("unavailable");
+      if (navigator.permissions) {
+        void navigator.permissions.query({ name: "geolocation" }).then((permission) => {
+          if (!cancelled && permission.state === "denied") {
+            setGeolocationStatus("unavailable");
+          }
+        }).catch(() => {
+          if (!cancelled && !navigator.geolocation) setGeolocationStatus("unavailable");
+        });
+      }
       const center = map.getCenter();
       setMapCenter({ latitude: center.lat, longitude: center.lng });
 
@@ -996,6 +1036,15 @@ export default function MapView({
       </div>
 
       {mapView === "facilities" && (
+        <p
+          className={`gps-status${geolocationStatus === "unavailable" ? " unavailable" : ""}`}
+          role="status"
+        >
+          {mapText.locationStatus[geolocationStatus]}
+        </p>
+      )}
+
+      {mapView === "facilities" && (
         <>
           <div className="map-info-card">
             <div className="map-info-icon"><MapPin size={17} /></div>
@@ -1026,7 +1075,7 @@ export default function MapView({
                   <input
                     type="date"
                     value={shadowDate}
-                    onChange={(event) => setShadowDate(event.target.value)}
+                    onChange={(event) => updateShadowDateTime(event.target.value, shadowTime)}
                     aria-label={mapText.date}
                   />
                 </label>
@@ -1035,7 +1084,7 @@ export default function MapView({
                   <input
                     type="time"
                     value={shadowTime}
-                    onChange={(event) => setShadowTime(event.target.value)}
+                    onChange={(event) => updateShadowDateTime(shadowDate, event.target.value)}
                     aria-label={mapText.time}
                   />
                 </label>

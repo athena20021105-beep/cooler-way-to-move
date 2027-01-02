@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import type { RouteCoordinate, WalkingRouteResult } from "@/lib/routing";
+import type {
+  RouteCoordinate,
+  WalkingRoutePath,
+  WalkingRouteResult,
+} from "@/lib/routing";
 
 type ValhallaManeuver = {
   instruction?: unknown;
@@ -75,10 +79,9 @@ function decodePolyline6(encoded: string): RouteCoordinate[] {
   return coordinates;
 }
 
-function normalizeValhallaResponse(value: unknown): WalkingRouteResult | null {
-  if (!isRecord(value) || !isRecord(value.trip)) return null;
-
-  const trip = value.trip as ValhallaTrip;
+function normalizeValhallaTrip(tripValue: unknown): WalkingRoutePath | null {
+  if (!isRecord(tripValue)) return null;
+  const trip = tripValue as ValhallaTrip;
   const summary = trip.summary;
   if (
     !summary
@@ -132,6 +135,24 @@ function normalizeValhallaResponse(value: unknown): WalkingRouteResult | null {
   };
 }
 
+function normalizeValhallaResponse(value: unknown): WalkingRouteResult | null {
+  if (!isRecord(value)) return null;
+  const route = normalizeValhallaTrip(value.trip);
+  if (!route) return null;
+
+  const alternatives: WalkingRoutePath[] = [];
+  if (Array.isArray(value.alternates)) {
+    for (const alternate of value.alternates) {
+      if (!isRecord(alternate)) return null;
+      const candidate = normalizeValhallaTrip(alternate.trip ?? alternate);
+      if (!candidate) return null;
+      alternatives.push(candidate);
+    }
+  }
+
+  return { ...route, alternatives };
+}
+
 export async function POST(request: Request) {
   let body: unknown;
   try {
@@ -146,10 +167,14 @@ export async function POST(request: Request) {
     || body.locations.length < 2
     || body.locations.length > 5
     || !body.locations.every(isRouteRequestLocation)
+    || (body.preference !== undefined
+      && body.preference !== "shade"
+      && body.preference !== "fastest")
   ) {
     return NextResponse.json({ error: "請提供 2 至 5 個有效的路線地點。" }, { status: 400 });
   }
 
+  const preferShade = body.preference === "shade";
   let upstreamResponse: Response;
   try {
     upstreamResponse = await fetch("https://valhalla1.openstreetmap.de/route", {
@@ -159,6 +184,7 @@ export async function POST(request: Request) {
         locations: body.locations,
         costing: "pedestrian",
         units: "kilometers",
+        ...(preferShade ? { alternates: 2 } : {}),
         directions_options: {
           units: "kilometers",
           language: "zh-TW",

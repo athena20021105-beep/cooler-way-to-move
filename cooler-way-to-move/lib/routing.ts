@@ -59,7 +59,7 @@ export type RestStopRecommendation = RouteLocation & {
   routePositionPercent: number;
 };
 
-export type WalkingRouteResult = {
+export type WalkingRoutePath = {
   coordinates: RouteCoordinate[];
   distanceMeters: number;
   durationSeconds: number;
@@ -68,6 +68,11 @@ export type WalkingRouteResult = {
     distanceMeters: number;
     durationSeconds: number;
   }[];
+};
+
+export type WalkingRouteResult = WalkingRoutePath & {
+  alternatives?: WalkingRoutePath[];
+  shadeCoverage?: number;
 };
 
 export function isRestStopRecommendationResult(
@@ -107,35 +112,54 @@ export function isRestStopRecommendationResult(
 export function isWalkingRouteResult(value: unknown): value is WalkingRouteResult {
   if (typeof value !== "object" || value === null) return false;
 
-  const candidate = value as Record<string, unknown>;
+  const fields = value as Record<string, unknown>;
+  const isRoutePath = (route: unknown): route is WalkingRoutePath => {
+    if (typeof route !== "object" || route === null) return false;
+    const path = route as Record<string, unknown>;
+    if (
+      !Array.isArray(path.coordinates)
+      || !Array.isArray(path.maneuvers)
+      || typeof path.distanceMeters !== "number"
+      || !Number.isFinite(path.distanceMeters)
+      || typeof path.durationSeconds !== "number"
+      || !Number.isFinite(path.durationSeconds)
+    ) {
+      return false;
+    }
+
+    const validCoordinates = path.coordinates.every((coordinate) =>
+      Array.isArray(coordinate)
+      && coordinate.length === 2
+      && typeof coordinate[0] === "number"
+      && Number.isFinite(coordinate[0])
+      && typeof coordinate[1] === "number"
+      && Number.isFinite(coordinate[1]),
+    );
+    const validManeuvers = path.maneuvers.every((maneuver) =>
+      typeof maneuver === "object"
+      && maneuver !== null
+      && typeof (maneuver as Record<string, unknown>).instruction === "string"
+      && typeof (maneuver as Record<string, unknown>).distanceMeters === "number"
+      && Number.isFinite((maneuver as Record<string, unknown>).distanceMeters)
+      && typeof (maneuver as Record<string, unknown>).durationSeconds === "number"
+      && Number.isFinite((maneuver as Record<string, unknown>).durationSeconds),
+    );
+
+    return validCoordinates && path.coordinates.length >= 2 && validManeuvers;
+  };
+
+  if (!isRoutePath(value)) return false;
   if (
-    !Array.isArray(candidate.coordinates)
-    || !Array.isArray(candidate.maneuvers)
-    || typeof candidate.distanceMeters !== "number"
-    || !Number.isFinite(candidate.distanceMeters)
-    || typeof candidate.durationSeconds !== "number"
-    || !Number.isFinite(candidate.durationSeconds)
+    fields.alternatives !== undefined
+    && (!Array.isArray(fields.alternatives) || !fields.alternatives.every(isRoutePath))
   ) {
     return false;
   }
-
-  const validCoordinates = candidate.coordinates.every((coordinate) =>
-    Array.isArray(coordinate)
-    && coordinate.length === 2
-    && typeof coordinate[0] === "number"
-    && Number.isFinite(coordinate[0])
-    && typeof coordinate[1] === "number"
-    && Number.isFinite(coordinate[1]),
-  );
-  const validManeuvers = candidate.maneuvers.every((maneuver) =>
-    typeof maneuver === "object"
-    && maneuver !== null
-    && typeof (maneuver as Record<string, unknown>).instruction === "string"
-    && typeof (maneuver as Record<string, unknown>).distanceMeters === "number"
-    && typeof (maneuver as Record<string, unknown>).durationSeconds === "number",
-  );
-
-  return validCoordinates && candidate.coordinates.length >= 2 && validManeuvers;
+  return fields.shadeCoverage === undefined
+    || (typeof fields.shadeCoverage === "number"
+      && Number.isFinite(fields.shadeCoverage)
+      && fields.shadeCoverage >= 0
+      && fields.shadeCoverage <= 1);
 }
 
 export function getRouteApiError(value: unknown): string | null {
